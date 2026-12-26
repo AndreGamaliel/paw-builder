@@ -1,0 +1,41 @@
+# sources.lock — Pinned upstream sources for paw-builder (Paw-Kernel for POCO F7 onyx).
+# Compatible across HyperOS 3 (A16), HyperOS 4 (A17), and AOSP GKI 6.6 ROMs.
+# Run ./scripts/fetch_sources.sh when you are ready to download these into .build/.
+# Any variable here can be overridden via environment variables.
+
+# ── Kernel Source: Pure CodeLinaro CLO (no ACK merge) — AndreGamaliel/Paw-Kernel
+# CodeLinaro clo/la/kernel/qcom kernel.lnx.6.6.r18-rel (Linux 6.6.139).
+KERNEL_COMMON_URL="https://github.com/AndreGamaliel/Paw-Kernel.git"
+KERNEL_COMMON_BRANCH="kernel.lnx.6.6.r18-rel"
+KERNEL_COMMON_REF="d6b2e43da151d8b2f07a674612b714b5e01cca63"
+KERNEL_COMMON_VERSION="6.6.139"
+
+# ── KernelSU-Next ("Wild" pershoot dev-susfs fork, built-in SUSFS) ───────────
+# dev-susfs rebases frequently; leave KSUNEXT_REF empty to track branch HEAD safely.
+KSUNEXT_REPO="https://github.com/pershoot/KernelSU-Next.git"
+KSUNEXT_BRANCH="dev-susfs"
+KSUNEXT_REF=""
+KSUNEXT_VERBASE=""
+
+# ── SuSFS4KSU (simonpunk gki-android15-6.6) ──────────────────────────────────
+SUSFS_REPO="https://gitlab.com/simonpunk/susfs4ksu.git"
+SUSFS_BRANCH="gki-android15-6.6"
+SUSFS_REF=""
+
+# ── Baseband Guard ───────────────────────────────────────────────────────────
+BBG_REPO="https://github.com/vc-teahouse/Baseband-guard.git"
+BBG_BRANCH="main"
+
+# ── NoMount (in-RAM VFS path redirection, built-in CONFIG_NOMOUNT=y) ─────────
+# v2.4.0 + post-release kernel fixes (#146 overlay proxied backing, #148 exclude tmpfs)
+NOMOUNT_REPO="https://github.com/maxsteeel/nomount.git"
+NOMOUNT_REF="cd1cc931bafe07aafa42a5836fcaef0175a9d05a"
+
+# ── AnyKernel3 ───────────────────────────────────────────────────────────────
+ANYKERNEL_REPO="https://github.com/osm0sis/AnyKernel3.git"
+ANYKERNEL_BRANCH="master"
+
+# ── Default Build Metadata ───────────────────────────────────────────────────
+DEFAULT_KERNEL_NAME="-Paw"
+DEFAULT_BUILD_USER="gamaliel"
+DEFAULT_BUILD_HOST="paw-builder"

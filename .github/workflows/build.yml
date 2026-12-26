@@ -1,0 +1,143 @@
+name: Build Paw-Kernel (POCO F7 onyx / Pure CLO GKI 6.6)
+
+on:
+  workflow_dispatch:
+    inputs:
+      lto:
+        description: 'Clang LTO mode (full recommended; thin is faster on free CI runners)'
+        required: true
+        default: 'full'
+        type: choice
+        options:
+          - full
+          - thin
+      clang:
+        description: 'Clang toolchain (system = Ubuntu 24.04 Clang 18)'
+        required: true
+        default: 'system'
+        type: choice
+        options:
+          - system
+          - neutron
+          - aosp
+          - zyc
+      hz:
+        description: 'Kernel timer frequency (Hz)'
+        required: true
+        default: '300'
+        type: choice
+        options:
+          - '300'
+          - '250'
+          - '500'
+          - '1000'
+      kernel_name:
+        description: 'LOCALVERSION suffix'
+        required: true
+        default: '-Paw'
+        type: string
+
+concurrency:
+  group: paw-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-ksunext:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Free disk space & configure 16 GB swapfile (hardened for Full LTO)
+        run: |
+          set -euo pipefail
+          sudo rm -rf             /usr/share/dotnet             /usr/local/lib/android             /opt/ghc             /opt/hostedtoolcache/CodeQL             /usr/local/share/boost             /usr/local/.ghcup || true
+          sudo swapoff -a || true
+          MNT_AVAIL=$(df -BG --output=avail /mnt 2>/dev/null | tail -n1 | tr -dc '0-9' || echo 0)
+          if [ -d /mnt ] && [ "${MNT_AVAIL:-0}" -ge 18 ]; then
+            SWAP_TARGET="/mnt/swapfile"
+          else
+            SWAP_TARGET="/swapfile"
+          fi
+          echo "Creating 16G swapfile at ${SWAP_TARGET} (/mnt avail=${MNT_AVAIL}G)"
+          sudo fallocate -l 16G "$SWAP_TARGET"
+          sudo chmod 600 "$SWAP_TARGET"
+          sudo mkswap "$SWAP_TARGET"
+          sudo swapon "$SWAP_TARGET"
+          sudo sysctl -w vm.swappiness=20 || true
+          df -h
+          free -h
+
+      - name: Checkout paw-builder repository
+        uses: actions/checkout@v4
+
+      - name: Install Ubuntu 24.04 kernel build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq             git curl tar xz-utils zstd lz4 zip unzip make gcc g++ bc bison flex             python3 perl jq ccache dwarves rsync patch openssl device-tree-compiler             clang lld llvm libssl-dev libelf-dev zlib1g-dev pkg-config ca-certificates
+
+      - name: Verify sources.lock points to AndreGamaliel/Paw-Kernel
+        run: |
+          set -euo pipefail
+          source sources.lock
+          echo "KERNEL_COMMON_URL=${KERNEL_COMMON_URL}"
+          echo "KERNEL_COMMON_BRANCH=${KERNEL_COMMON_BRANCH}"
+          echo "KERNEL_COMMON_REF=${KERNEL_COMMON_REF}"
+          echo "KERNEL_COMMON_VERSION=${KERNEL_COMMON_VERSION}"
+          [[ "$KERNEL_COMMON_URL" == *"AndreGamaliel/Paw-Kernel"* ]] || {
+            echo "[-] Unexpected KERNEL_COMMON_URL: $KERNEL_COMMON_URL" >&2
+            exit 1
+          }
+
+      - name: Preflight check & fetch sources
+        run: |
+          set -euo pipefail
+          ./scripts/check_env.sh "${{ inputs.clang }}" "${{ inputs.lto }}"
+          ./scripts/fetch_sources.sh
+
+      - name: Build Paw-Kernel (ksunext, ${{ inputs.lto }} LTO, ${{ inputs.hz }}Hz)
+        run: |
+          set -euo pipefail
+          # Leave 1 vCPU headroom + idle I/O priority so GitHub runner heartbeat never starves during Full LTO
+          JOBS=3
+          [ "${{ inputs.lto }}" = "thin" ] && JOBS="$(nproc)"
+          ionice -c 3 nice -n 15 ./scripts/local_build.sh ksunext             --clang "${{ inputs.clang }}"             --lto "${{ inputs.lto }}"             --hz "${{ inputs.hz }}"             --jobs "${JOBS}"             --name "${{ inputs.kernel_name }}"             2>&1 | tee build-ksunext.log
+
+      - name: Write build summary
+        if: success()
+        run: |
+          set -euo pipefail
+          ZIP="$(ls -1 out/release/Paw-ksunext-*.zip | head -n1)"
+          SHA="$(cat "${ZIP}.sha256")"
+          SIZE="$(du -h "$ZIP" | awk '{print $1}')"
+          KMI="$(grep 'GKI KMI check:' build-ksunext.log | tail -n1 || true)"
+          ML="$(grep 'module_layout:' build-ksunext.log | tail -n1 || true)"
+          UTS="$(grep 'UTS_RELEASE' out/ksunext/include/generated/utsrelease.h || true)"
+          {
+            echo "## Paw-Kernel (ksunext) — Build Succeeded"
+            echo ""
+            echo "- **Base:** Pure CodeLinaro CLO \`kernel.lnx.6.6.r18-rel\` (6.6.139)"
+            echo "- **Artifact:** \`$(basename "$ZIP")\` (${SIZE})"
+            echo "- **SHA-256:** \`${SHA}\`"
+            echo "- **Release:** \`${UTS}\`"
+            echo "- **LTO / Hz / Clang:** \`${{ inputs.lto }}\` / \`${{ inputs.hz }}Hz\` / \`${{ inputs.clang }}\`"
+            echo "- **KMI Gate:** \`${KMI}\`"
+            echo "- **module_layout:** \`${ML}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload flashable AnyKernel3 zip & SHA-256
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Paw-ksunext-${{ inputs.lto }}lto-${{ inputs.hz }}hz
+          path: |
+            out/release/Paw-ksunext-*.zip
+            out/release/Paw-ksunext-*.zip.sha256
+          retention-days: 14
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-ksunext
+          path: build-ksunext.log
+          retention-days: 7

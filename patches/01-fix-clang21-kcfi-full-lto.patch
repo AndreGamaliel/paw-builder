@@ -1,0 +1,29 @@
+From: AndreGamaliel <agamlial@gmail.com>
+Subject: [PATCH] arm64: vmlinux.lds.S: provide __kcfi_typeid_idmap_cpu_replace_ttbr1 for Clang 21 Full LTO
+
+Under LLVM 21 Full LTO + kCFI, idmap_cpu_replace_ttbr1() (defined in
+arch/arm64/mm/mmu.c and referenced via SYM_TYPED_FUNC_START / kCFI indirect
+call from arch/arm64/kernel/head.S) can have its weak __kcfi_typeid_* symbol
+dropped before final link of vmlinux.o. Provide the exact kCFI type hash
+(0x3e7ff605 for void(phys_addr_t)) in vmlinux.lds.S when CONFIG_CFI_CLANG
+is enabled. PROVIDE() is a no-op when the compiler already emits the symbol
+(e.g. Clang 18 or ThinLTO).
+---
+ arch/arm64/kernel/vmlinux.lds.S | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/arch/arm64/kernel/vmlinux.lds.S b/arch/arm64/kernel/vmlinux.lds.S
+index 000000000000..111111111111 100644
+--- a/arch/arm64/kernel/vmlinux.lds.S
++++ b/arch/arm64/kernel/vmlinux.lds.S
+@@ -421,3 +421,10 @@ ASSERT(KEXEC_CONTROL_PAGE_SIZE >= SZ_4K, "KEXEC_CONTROL_PAGE_SIZE is broken")
+ ASSERT(__relocate_new_kernel_start == arm64_relocate_new_kernel,
+        "kexec control page does not start with arm64_relocate_new_kernel")
+ #endif
++
++#ifdef CONFIG_CFI_CLANG
++/* LLVM 21 Full LTO can drop the weak kCFI typeid for idmap_cpu_replace_ttbr1
++ * (referenced from assembly in head.S). Hash verified for void(phys_addr_t).
++ */
++PROVIDE(__kcfi_typeid_idmap_cpu_replace_ttbr1 = 0x3e7ff605);
++#endif
