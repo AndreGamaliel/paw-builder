@@ -36,6 +36,6 @@ ANYKERNEL_REPO="https://github.com/osm0sis/AnyKernel3.git"
 ANYKERNEL_BRANCH="master"
 
 # ── Default Build Metadata ───────────────────────────────────────────────────
-DEFAULT_KERNEL_NAME="-Paw"
+DEFAULT_KERNEL_NAME="-Paw-CLO"
 DEFAULT_BUILD_USER="gamaliel"
 DEFAULT_BUILD_HOST="paw-builder"

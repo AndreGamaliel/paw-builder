@@ -15,7 +15,7 @@ Clean, reproducible builder for **Paw-Kernel**: a **pure CodeLinaro CLO (`kernel
 ## Quick Start (Local WSL2 / Linux)
 ```bash
 ./scripts/fetch_sources.sh
-./scripts/local_build.sh ksunext --lto full --hz 300 --name -Paw
+./scripts/local_build.sh ksunext --lto full --hz 300 --name -Paw-CLO
 ```
 
 ## Runtime CLI Controls (on device via root)

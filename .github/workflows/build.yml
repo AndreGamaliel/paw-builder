@@ -34,7 +34,7 @@ on:
       kernel_name:
         description: 'LOCALVERSION suffix'
         required: true
-        default: '-Paw'
+        default: '-Paw-CLO'
         type: string
 
 concurrency:
@@ -106,7 +106,7 @@ jobs:
         if: success()
         run: |
           set -euo pipefail
-          ZIP="$(ls -1 out/release/Paw-ksunext-*.zip | head -n1)"
+          ZIP="$(ls -1 out/release/Paw-CLO-ksunext-*.zip | head -n1)"
           SHA="$(cat "${ZIP}.sha256")"
           SIZE="$(du -h "$ZIP" | awk '{print $1}')"
           KMI="$(grep 'GKI KMI check:' build-ksunext.log | tail -n1 || true)"
@@ -128,10 +128,10 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Paw-ksunext-${{ inputs.lto }}lto-${{ inputs.hz }}hz
+          name: Paw-CLO-ksunext-${{ inputs.lto }}lto-${{ inputs.hz }}hz
           path: |
-            out/release/Paw-ksunext-*.zip
-            out/release/Paw-ksunext-*.zip.sha256
+            out/release/Paw-CLO-ksunext-*.zip
+            out/release/Paw-CLO-ksunext-*.zip.sha256
           retention-days: 14
 
       - name: Upload build log on failure

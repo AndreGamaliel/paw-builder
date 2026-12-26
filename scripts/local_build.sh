@@ -16,7 +16,7 @@
 #
 # Options:
 #   --clang <system|neutron|aosp|cirrus|weebx|zyc>  Clang toolchain (default: system)
-#   --name <LOCALVERSION>                           Kernel name suffix (default: -Paw)
+#   --name <LOCALVERSION>                           Kernel name suffix (default: -Paw-CLO)
 #   --lto <full|thin|none>                          LTO mode (default: full)
 #   --hz <300|250|100|500|1000>                     Timer frequency (default: 300)
 #   --jobs <N>                                      Parallel make jobs (default: nproc)
@@ -37,7 +37,7 @@ source "${PROJ}/sources.lock"
 
 VARIANT="ksunext"
 CLANG_VARIANT="system"
-KERNEL_NAME="${DEFAULT_KERNEL_NAME:--Paw}"
+KERNEL_NAME="${DEFAULT_KERNEL_NAME:--Paw-CLO}"
 LTO_MODE="full"
 HZ_VAL="300"
 JOBS="$(nproc)"
@@ -685,7 +685,7 @@ cp -f "$IMAGE_PATH" "${AK3_WORK}/Image"
 
 KVER="$(awk -F' = ' '/^VERSION/{v=$2} /^PATCHLEVEL/{p=$2} /^SUBLEVEL/{s=$2} END{print v"."p"."s}' "${KERNEL_DIR}/Makefile")"
 STAMP="$(date +%Y%m%d-%H%M)"
-ZIP_NAME="Paw-${VARIANT}-${KVER}-${STAMP}.zip"
+ZIP_NAME="Paw-CLO-${VARIANT}-${KVER}-${STAMP}.zip"
 
 mkdir -p "$RELEASE_DIR"
 (cd "$AK3_WORK" && zip -r9 "${RELEASE_DIR}/${ZIP_NAME}" . -x 'README.md' -x '*placeholder' >/dev/null)
