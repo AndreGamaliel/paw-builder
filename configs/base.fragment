@@ -42,6 +42,9 @@ CONFIG_NTSYNC=y
 # ── Boeffla Wakelock Blocker (GKI KMI-safe) ──────────────────────────────────
 CONFIG_BOEFFLA_WL_BLOCKER=y
 
+# ── Hardware Bypass Charging (GKI KMI-safe; TCCM V9 & Xiaomi Surge MCA) ────
+CONFIG_GKI_BYPASS_CHARGING=y
+
 # ── ZRAM Compression Backends (ZSTD v1.5.7 default; lz4hc also built-in) ─────
 CONFIG_CRYPTO_ZSTD=y
 CONFIG_CRYPTO_LZ4HC=y

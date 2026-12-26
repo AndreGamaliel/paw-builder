@@ -77,23 +77,27 @@ NET_PID_FILE="/data/adb/.paw_net_watcher.pid"
 TETHER_TTL_FILE="/data/adb/paw_tether_ttl65"
 BYPASS_STATE_FILE="/data/adb/paw_bypass_charging"
 
-# ── Bypass Charging (Xiaomi Surge MCA + QCOM + AOSP generic fallback) ────────
+# ── Bypass Charging (kernel GKI bridge synced with TCCM V9 + MCA/AOSP fallback)
+GKI_QCOM_BYPASS="/sys/class/qcom-battery/bypass_charging_enable"
+GKI_BAT_BYPASS="/sys/class/power_supply/battery/bypass_charging"
 MCA_CHG_EN="/sys/class/xm_power/charger/charge_interface/charge_enable"
-MCA_IN_SUSP="/sys/class/xm_power/charger/charge_interface/input_suspend"
-MCA_SUSP_ST="/sys/class/xm_power/charger/charge_interface/suspend_status"
 QCOM_IN_SUSP="/sys/class/qcom-battery/input_suspend"
 BAT_IN_SUSP="/sys/class/power_supply/battery/input_suspend"
 BAT_CHG_EN="/sys/class/power_supply/battery/charging_enabled"
 
 apply_bypass() {
     local mode="$1" # on | off
-    if [ -w "$MCA_CHG_EN" ]; then
+    if [ -w "$GKI_QCOM_BYPASS" ]; then
+        [ "$mode" = "on" ] && echo 1 > "$GKI_QCOM_BYPASS" 2>/dev/null || echo 0 > "$GKI_QCOM_BYPASS" 2>/dev/null
+        return 0
+    elif [ -w "$GKI_BAT_BYPASS" ]; then
+        [ "$mode" = "on" ] && echo 1 > "$GKI_BAT_BYPASS" 2>/dev/null || echo 0 > "$GKI_BAT_BYPASS" 2>/dev/null
+        return 0
+    elif [ -w "$MCA_CHG_EN" ]; then
         if [ "$mode" = "on" ]; then
-            echo "paw_bypass buck 0" > "$MCA_CHG_EN" 2>/dev/null || \
-                echo "bypass all 0" > "$MCA_CHG_EN" 2>/dev/null
+            echo "gki_bypass buck 0" > "$MCA_CHG_EN" 2>/dev/null
         else
-            echo "paw_bypass buck 1" > "$MCA_CHG_EN" 2>/dev/null || \
-                echo "bypass all 1" > "$MCA_CHG_EN" 2>/dev/null
+            echo "gki_bypass buck 1" > "$MCA_CHG_EN" 2>/dev/null
         fi
         return 0
     elif [ -w "$QCOM_IN_SUSP" ]; then
@@ -111,19 +115,17 @@ apply_bypass() {
 }
 
 print_bypass_status() {
-    local cur_ma status saved="off"
+    local cur_ua status saved="off"
     [ -r "$BYPASS_STATE_FILE" ] && [ "$(cat "$BYPASS_STATE_FILE" 2>/dev/null | tr -d '\r\n ')" = "1" ] && saved="on"
-    cur_ma=$(cat /sys/class/power_supply/battery/current_now 2>/dev/null | tr -d '\r\n ')
+    cur_ua=$(cat /sys/class/power_supply/battery/current_now 2>/dev/null | tr -d '\r\n ')
     status=$(cat /sys/class/power_supply/battery/status 2>/dev/null | tr -d '\r\n ')
-    echo "bypass_saved=${saved} battery_status=${status:-unknown} current_now=${cur_ma:-unknown}"
-    if [ -r "$MCA_CHG_EN" ]; then
-        echo "backend=xiaomi_mca charge_enable=$(cat "$MCA_CHG_EN" 2>/dev/null | tr '\n' ' ') suspend_status=$(cat "$MCA_SUSP_ST" 2>/dev/null | tr -d '\r\n ')"
-    elif [ -r "$QCOM_IN_SUSP" ]; then
-        echo "backend=qcom_battery input_suspend=$(cat "$QCOM_IN_SUSP" 2>/dev/null | tr -d '\r\n ')"
-    elif [ -r "$BAT_IN_SUSP" ]; then
-        echo "backend=battery_input_suspend value=$(cat "$BAT_IN_SUSP" 2>/dev/null | tr -d '\r\n ')"
-    elif [ -r "$BAT_CHG_EN" ]; then
-        echo "backend=battery_charging_enabled value=$(cat "$BAT_CHG_EN" 2>/dev/null | tr -d '\r\n ')"
+    echo "bypass_saved=${saved} battery_status=${status:-unknown} current_now=${cur_ua:-unknown}"
+    if [ -r "$GKI_QCOM_BYPASS" ]; then
+        echo "backend=gki_bypass_chg qcom_node=$(cat "$GKI_QCOM_BYPASS" 2>/dev/null | tr -d '\r\n ') mca_charge_enable=$(cat "$MCA_CHG_EN" 2>/dev/null | tr '\n' ' ')"
+    elif [ -r "$GKI_BAT_BYPASS" ]; then
+        echo "backend=gki_bypass_chg bat_node=$(cat "$GKI_BAT_BYPASS" 2>/dev/null | tr -d '\r\n ')"
+    elif [ -r "$MCA_CHG_EN" ]; then
+        echo "backend=xiaomi_mca charge_enable=$(cat "$MCA_CHG_EN" 2>/dev/null | tr '\n' ' ')"
     else
         echo "backend=none"
     fi
