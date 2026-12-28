@@ -455,6 +455,23 @@ KSU_GIT_VERSION_VALID := 1
   [[ -f "$PATCH50" ]] || die "SuSFS patch not found: ${PATCH50}"
   cp -f "${SUSFS_DIR}/kernel_patches/fs/"*            "${KERNEL_DIR}/fs/"
   cp -f "${SUSFS_DIR}/kernel_patches/include/linux/"* "${KERNEL_DIR}/include/linux/"
+  # Upstream susfs4ksu v2.4.0 omits SUSFS_LOGI_RL/SUSFS_LOGE_RL stubs when CONFIG_KSU_SUSFS_ENABLE_LOG=n
+  if [[ -f "${KERNEL_DIR}/fs/susfs.c" ]]; then
+    python3 - "${KERNEL_DIR}/fs/susfs.c" << 'PYEOF'
+import pathlib, re, sys
+p = pathlib.Path(sys.argv[1])
+txt = p.read_text()
+m = re.search(r'(#ifdef CONFIG_KSU_SUSFS_ENABLE_LOG\b.*?#else\n)(.*?)(#endif)', txt, re.S)
+if m and 'SUSFS_LOGI_RL' not in m.group(2):
+    patched = (
+        txt[:m.start(3)]
+        + '#define SUSFS_LOGI_RL(fmt, ...)\n#define SUSFS_LOGE_RL(fmt, ...)\n'
+        + txt[m.start(3):]
+    )
+    p.write_text(patched)
+    print("[+] Patched fs/susfs.c: added missing SUSFS_LOGI_RL/SUSFS_LOGE_RL no-op stubs")
+PYEOF
+  fi
   (cd "$KERNEL_DIR" && patch -p1 --no-backup-if-mismatch --forward < "$PATCH50") \
     || die "SuSFS 50_ patch failed! Inspect rejects under ${KERNEL_DIR}"
   [[ -z "$(find "$KERNEL_DIR" -name '*.rej' | head -n1)" ]] || die "SuSFS 50_ patch left .rej files!"
