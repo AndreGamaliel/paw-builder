@@ -73,7 +73,7 @@ jobs:
       matrix:
         variant: ${{ fromJson(needs.plan.outputs.variants) }}
     steps:
-      - name: Free disk space & configure 16 GB swapfile (hardened for Full LTO)
+      - name: Free disk space & configure zram + 16 GB swapfile (hardened for Full LTO)
         run: |
           set -euo pipefail
           sudo rm -rf \
@@ -84,6 +84,20 @@ jobs:
             /usr/local/share/boost \
             /usr/local/.ghcup || true
           sudo swapoff -a || true
+          # Protect GitHub Actions runner processes from OOM/eviction during Full LTO
+          for pid in $(pgrep -f 'Runner\.(Worker|Listener)' || true); do
+            echo -1000 | sudo tee "/proc/${pid}/oom_score_adj" >/dev/null 2>&1 || true
+          done
+          # Prefer compressed RAM swap (zram zstd, pri=100) ahead of disk swapfile (pri=10)
+          ZRAM_OK=0
+          if sudo modprobe zram num_devices=1 2>/dev/null && [ -b /dev/zram0 ]; then
+            echo zstd | sudo tee /sys/block/zram0/comp_algorithm >/dev/null 2>&1 || true
+            echo 12G | sudo tee /sys/block/zram0/disksize >/dev/null
+            sudo mkswap /dev/zram0 >/dev/null
+            sudo swapon -p 100 /dev/zram0
+            ZRAM_OK=1
+            echo "Enabled 12G zram swap (pri=100)"
+          fi
           MNT_AVAIL=$(df -BG --output=avail /mnt 2>/dev/null | tail -n1 | tr -dc '0-9' || echo 0)
           if [ -d /mnt ] && [ "${MNT_AVAIL:-0}" -ge 18 ]; then
             SWAP_TARGET="/mnt/swapfile"
@@ -94,10 +108,15 @@ jobs:
           sudo fallocate -l 16G "$SWAP_TARGET"
           sudo chmod 600 "$SWAP_TARGET"
           sudo mkswap "$SWAP_TARGET"
-          sudo swapon "$SWAP_TARGET"
-          sudo sysctl -w vm.swappiness=20 || true
+          sudo swapon -p 10 "$SWAP_TARGET"
+          if [ "$ZRAM_OK" -eq 1 ]; then
+            sudo sysctl -w vm.swappiness=100 vm.page-cluster=0 || true
+          else
+            sudo sysctl -w vm.swappiness=60 || true
+          fi
           df -h
           free -h
+          swapon --show
 
       - name: Checkout paw-builder repository
         uses: actions/checkout@v4
@@ -140,16 +159,28 @@ jobs:
       - name: Build Paw-Kernel (${{ matrix.variant }}, ${{ inputs.lto }} LTO, ${{ inputs.hz }}Hz)
         run: |
           set -euo pipefail
-          # Leave 1 vCPU headroom + idle I/O priority so GitHub runner heartbeat never starves during Full LTO
+          # Leave 1 vCPU headroom + idle I/O priority + cgroup MemoryHigh so GitHub Runner.Worker never starves during Full LTO
           JOBS=3
           [ "${{ inputs.lto }}" = "thin" ] && JOBS="$(nproc)"
-          ionice -c 3 nice -n 15 ./scripts/local_build.sh "${{ matrix.variant }}" \
-            --clang "${{ inputs.clang }}" \
-            --lto "${{ inputs.lto }}" \
-            --hz "${{ inputs.hz }}" \
-            --jobs "${JOBS}" \
-            --name "${{ inputs.kernel_name }}" \
-            2>&1 | tee "build-${{ matrix.variant }}.log"
+          BUILD_CMD=(
+            ionice -c 3 nice -n 15 ./scripts/local_build.sh "${{ matrix.variant }}"
+            --clang "${{ inputs.clang }}"
+            --lto "${{ inputs.lto }}"
+            --hz "${{ inputs.hz }}"
+            --jobs "${JOBS}"
+            --name "${{ inputs.kernel_name }}"
+          )
+          if [ "${{ inputs.lto }}" = "full" ] && [ -d /run/systemd/system ] && sudo systemd-run --wait --collect true 2>/dev/null; then
+            echo "[+] Running Full LTO inside cgroup scope (MemoryHigh=12500M, MemoryMax=13500M) to keep Runner.Worker resident in RAM"
+            sudo systemd-run --wait --pipe --collect \
+              --uid="$(id -u)" --gid="$(id -g)" \
+              --working-directory="$PWD" \
+              -E "PATH=$PATH" -E "HOME=$HOME" \
+              -p MemoryHigh=12500M -p MemoryMax=13500M -p MemorySwapMax=infinity \
+              -- "${BUILD_CMD[@]}" 2>&1 | tee "build-${{ matrix.variant }}.log"
+          else
+            "${BUILD_CMD[@]}" 2>&1 | tee "build-${{ matrix.variant }}.log"
+          fi
 
       - name: Write build summary
         if: success()
