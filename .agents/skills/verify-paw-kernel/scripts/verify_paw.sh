@@ -306,58 +306,113 @@ PYEOF
   "
 }
 
+adb_su_script() {
+  adb_cmd shell "su -c sh" | tr -d '\r'
+}
+
+_assert_device_uname() {
+  local kver
+  kver="$(adb_su 'uname -r')"
+  echo "uname -r = ${kver}"
+  [[ "$kver" == 6.6.*-Paw-CLO* ]]
+}
+
+_assert_device_config() {
+  local cfg_out="$1"
+  adb_su 'zcat /proc/config.gz' > "${SCRATCH_DIR}/config.txt"
+  grep -E '^(# )?CONFIG_(LTO_CLANG_FULL|HZ_300|MQ_IOSCHED_DEFAULT_ADIOS|KCOMPRESSD|TCP_CONG_BBR|TCP_CONG_BRUTAL|DEFAULT_FQ|NTSYNC|GKI_BYPASS_CHARGING|BOEFFLA_WL_BLOCKER|NOMOUNT|KSU|KSU_SUSFS|SYSVIPC|OVERLAY_FS|ZRAM_DEF_COMP_ZSTD|BPF_UNPRIV_DEFAULT_OFF|WQ_POWER_EFFICIENT_DEFAULT)=' "${SCRATCH_DIR}/config.txt" > "$cfg_out" || true
+  cat "$cfg_out"
+  local req
+  for req in CONFIG_LTO_CLANG_FULL CONFIG_HZ_300 CONFIG_MQ_IOSCHED_DEFAULT_ADIOS CONFIG_KCOMPRESSD CONFIG_TCP_CONG_BBR CONFIG_TCP_CONG_BRUTAL CONFIG_DEFAULT_FQ CONFIG_NTSYNC CONFIG_GKI_BYPASS_CHARGING CONFIG_BOEFFLA_WL_BLOCKER CONFIG_NOMOUNT CONFIG_KSU CONFIG_KSU_SUSFS CONFIG_SYSVIPC CONFIG_OVERLAY_FS CONFIG_ZRAM_DEF_COMP_ZSTD; do
+    grep -qx "${req}=y" "${SCRATCH_DIR}/config.txt" || { echo "MISSING: ${req}=y"; return 1; }
+  done
+}
+
+_assert_device_sysfs() {
+  adb_su_script <<'DEVEOF'
+set -e
+echo "sched_sda=$(cat /sys/block/sda/queue/scheduler)"
+echo "ra_sda=$(cat /sys/block/sda/queue/read_ahead_kb)"
+echo "zram_alg=$(cat /sys/block/zram0/comp_algorithm)"
+echo "tcp_cc=$(cat /proc/sys/net/ipv4/tcp_congestion_control)"
+echo "qdisc=$(cat /proc/sys/net/core/default_qdisc)"
+echo "wm_boost=$(cat /proc/sys/vm/watermark_boost_factor)"
+echo "le9uo=$(cat /proc/sys/vm/workingset_protection)"
+echo "bpf_unpriv=$(cat /proc/sys/kernel/unprivileged_bpf_disabled)"
+echo "wq_pe=$(cat /sys/module/workqueue/parameters/power_efficient)"
+ls -l /dev/ntsync
+grep -q '\[adios\]' /sys/block/sda/queue/scheduler
+grep -q '\[zstd\]' /sys/block/zram0/comp_algorithm
+[ "$(cat /proc/sys/net/ipv4/tcp_congestion_control)" = "bbr" ]
+[ "$(cat /proc/sys/net/core/default_qdisc)" = "fq" ]
+[ "$(cat /proc/sys/vm/watermark_boost_factor)" = "0" ]
+[ "$(cat /proc/sys/vm/workingset_protection)" = "1" ]
+DEVEOF
+}
+
+_assert_device_dmesg() {
+  local dmesg_out="$1"
+  local warn_out="${FEAT_EVIDENCE}/dmesg_warnings.txt"
+  local raw
+  raw="$(adb_su 'dmesg')"
+  printf '%s\n' "$raw" | grep -E '(Kernel panic|Internal error:|Unable to handle kernel|BUG: |Oops:|KASAN:|KFENCE:)' > "$dmesg_out" || true
+  printf '%s\n' "$raw" | grep -E '(WARNING: CPU:|Call trace:)' > "$warn_out" || true
+  echo "fatal_lines=$(wc -l < "$dmesg_out" | tr -d ' ') nonfatal_warn_lines=$(wc -l < "$warn_out" | tr -d ' ')"
+  cat "$dmesg_out"
+  [[ ! -s "$dmesg_out" ]]
+}
+
 run_device_kernel_features() {
   require_onyx_device || { echo "FAIL: onyx device precondition unmet" | tee -a "$SUMMARY_FILE"; FAIL_COUNT=$((FAIL_COUNT + 1)); return; }
 
   local cfg_out="${FEAT_EVIDENCE}/device_config_subset.txt"
   local dmesg_out="${FEAT_EVIDENCE}/dmesg_errors.txt"
 
-  check_assert "device-uname-paw-clo" bash -c "
-    set -euo pipefail
-    kver=\$(adb ${ADB_SERIAL:+-s "$ADB_SERIAL"} shell \"su -c 'uname -r'\" | tr -d '\r')
-    echo \"uname -r = \$kver\"
-    [[ \"\$kver\" == 6.6.*-Paw-CLO* ]]
-  "
+  check_assert "device-uname-paw-clo" _assert_device_uname
+  check_assert "device-proc-config-core-features" _assert_device_config "$cfg_out"
+  check_assert "device-runtime-sysfs-and-nodes" _assert_device_sysfs
+  check_assert "device-dmesg-no-panic-oops-bug" _assert_device_dmesg "$dmesg_out"
+}
 
-  check_assert "device-proc-config-core-features" bash -c "
-    set -euo pipefail
-    adb ${ADB_SERIAL:+-s "$ADB_SERIAL"} shell \"su -c 'zcat /proc/config.gz'\" | tr -d '\r' > '${SCRATCH_DIR}/config.txt'
-    grep -E '^(# )?CONFIG_(LTO_CLANG_FULL|HZ_300|MQ_IOSCHED_DEFAULT_ADIOS|KCOMPRESSD|TCP_CONG_BBR|TCP_CONG_BRUTAL|DEFAULT_FQ|NTSYNC|GKI_BYPASS_CHARGING|BOEFFLA_WL_BLOCKER|NOMOUNT|KSU|KSU_SUSFS|SYSVIPC|OVERLAY_FS|ZRAM_DEF_COMP_ZSTD|BPF_UNPRIV_DEFAULT_OFF|WQ_POWER_EFFICIENT_DEFAULT)=' '${SCRATCH_DIR}/config.txt' > '${cfg_out}' || true
-    cat '${cfg_out}'
-    for req in CONFIG_LTO_CLANG_FULL CONFIG_HZ_300 CONFIG_MQ_IOSCHED_DEFAULT_ADIOS CONFIG_KCOMPRESSD CONFIG_TCP_CONG_BBR CONFIG_TCP_CONG_BRUTAL CONFIG_DEFAULT_FQ CONFIG_NTSYNC CONFIG_GKI_BYPASS_CHARGING CONFIG_BOEFFLA_WL_BLOCKER CONFIG_NOMOUNT CONFIG_KSU CONFIG_KSU_SUSFS CONFIG_SYSVIPC CONFIG_OVERLAY_FS CONFIG_ZRAM_DEF_COMP_ZSTD; do
-      grep -qx \"\${req}=y\" '${SCRATCH_DIR}/config.txt' || { echo \"MISSING: \${req}=y\"; exit 1; }
-    done
-  "
+_assert_tuning_net_status() {
+  local out="$1"
+  adb_su '/data/adb/service.d/99-paw-tuning.sh --net-status' | tee "$out"
+  grep -q 'cc=bbr default_qdisc=fq' "$out"
+}
 
-  check_assert "device-runtime-sysfs-and-nodes" bash -c "
-    set -euo pipefail
-    adb ${ADB_SERIAL:+-s "$ADB_SERIAL"} shell \"su -c '
-      set -e
-      echo sched_sda=\$(cat /sys/block/sda/queue/scheduler)
-      echo ra_sda=\$(cat /sys/block/sda/queue/read_ahead_kb)
-      echo zram_alg=\$(cat /sys/block/zram0/comp_algorithm)
-      echo tcp_cc=\$(cat /proc/sys/net/ipv4/tcp_congestion_control)
-      echo qdisc=\$(cat /proc/sys/net/core/default_qdisc)
-      echo wm_boost=\$(cat /proc/sys/vm/watermark_boost_factor)
-      echo le9uo=\$(cat /proc/sys/vm/workingset_protection)
-      echo bpf_unpriv=\$(cat /proc/sys/kernel/unprivileged_bpf_disabled)
-      echo wq_pe=\$(cat /sys/module/workqueue/parameters/power_efficient)
-      ls -l /dev/ntsync
-      grep -q \"\\[adios\\]\" /sys/block/sda/queue/scheduler
-      grep -q \"\\[zstd\\]\" /sys/block/zram0/comp_algorithm
-      [ \"\$(cat /proc/sys/net/ipv4/tcp_congestion_control)\" = \"bbr\" ]
-      [ \"\$(cat /proc/sys/net/core/default_qdisc)\" = \"fq\" ]
-      [ \"\$(cat /proc/sys/vm/watermark_boost_factor)\" = \"0\" ]
-      [ \"\$(cat /proc/sys/vm/workingset_protection)\" = \"1\" ]
-    '\" | tr -d '\r'
-  "
+_assert_tuning_bypass_status() {
+  local out="$1"
+  adb_su '/data/adb/service.d/99-paw-tuning.sh --bypass status' | tee "$out"
+  grep -q 'backend=gki_bypass_chg' "$out"
+}
 
-  check_assert "device-dmesg-no-panic-oops-bug" bash -c "
-    set -euo pipefail
-    adb ${ADB_SERIAL:+-s "$ADB_SERIAL"} shell \"su -c 'dmesg | grep -E \"(Kernel panic|Internal error:|Unable to handle kernel|BUG: |Oops:|Call trace:|KASAN:|KFENCE:)\" || true'\" | tr -d '\r' > '${dmesg_out}'
-    cat '${dmesg_out}'
-    [[ ! -s '${dmesg_out}' ]]
-  "
+_assert_tuning_ttl_status() {
+  local out="$1"
+  adb_su '/data/adb/service.d/99-paw-tuning.sh --tether-ttl status' | tee "$out"
+  grep -qE '^tether_ttl65=(on|off)$' "$out"
+}
+
+_assert_tuning_watcher() {
+  adb_su_script <<'DEVEOF'
+set -e
+pid=$(cat /data/adb/.paw_net_watcher.pid 2>/dev/null | tr -d '\r\n ')
+echo "watcher_pid=$pid"
+[ -n "$pid" ] && [ -d "/proc/$pid" ] && grep -q '99-paw-tuning.sh' "/proc/$pid/cmdline"
+DEVEOF
+}
+
+_assert_tuning_ttl_roundtrip() {
+  local orig restore after
+  orig="$(adb_su '/data/adb/service.d/99-paw-tuning.sh --tether-ttl status' | tr -d '\r\n ')"
+  restore="off"
+  [[ "$orig" == "tether_ttl65=on" ]] && restore="on"
+  adb_su '/data/adb/service.d/99-paw-tuning.sh --tether-ttl on'
+  local rc=0
+  adb_su 'iptables -t mangle -C POSTROUTING -o rmnet_data+ -j TTL --ttl-set 65 && echo iptables_ttl65_ok' || rc=$?
+  adb_su "/data/adb/service.d/99-paw-tuning.sh --tether-ttl ${restore}"
+  after="$(adb_su '/data/adb/service.d/99-paw-tuning.sh --tether-ttl status' | tr -d '\r\n ')"
+  echo "orig=${orig} after=${after}"
+  [[ "$rc" -eq 0 && "$after" == "$orig" ]]
 }
 
 run_device_tuning_cli() {
@@ -367,78 +422,47 @@ run_device_tuning_cli() {
   local bypass_out="${FEAT_EVIDENCE}/bypass_status.txt"
   local ttl_out="${FEAT_EVIDENCE}/tether_ttl_status.txt"
 
-  check_assert "tuning-cli-net-status" bash -c "
-    set -euo pipefail
-    adb ${ADB_SERIAL:+-s "$ADB_SERIAL"} shell \"su -c '/data/adb/service.d/99-paw-tuning.sh --net-status'\" | tr -d '\r' | tee '${net_out}'
-    grep -q 'cc=bbr default_qdisc=fq' '${net_out}'
-  "
-
-  check_assert "tuning-cli-bypass-status" bash -c "
-    set -euo pipefail
-    adb ${ADB_SERIAL:+-s "$ADB_SERIAL"} shell \"su -c '/data/adb/service.d/99-paw-tuning.sh --bypass status'\" | tr -d '\r' | tee '${bypass_out}'
-    grep -q 'backend=gki_bypass_chg' '${bypass_out}'
-  "
-
-  check_assert "tuning-cli-tether-ttl-status" bash -c "
-    set -euo pipefail
-    adb ${ADB_SERIAL:+-s "$ADB_SERIAL"} shell \"su -c '/data/adb/service.d/99-paw-tuning.sh --tether-ttl status'\" | tr -d '\r' | tee '${ttl_out}'
-    grep -qE '^tether_ttl65=(on|off)$' '${ttl_out}'
-  "
-
-  check_assert "tuning-net-watcher-alive" bash -c "
-    set -euo pipefail
-    adb ${ADB_SERIAL:+-s "$ADB_SERIAL"} shell \"su -c '
-      pid=\$(cat /data/adb/.paw_net_watcher.pid 2>/dev/null | tr -d \"\\r\\n \")
-      echo watcher_pid=\$pid
-      [ -n \"\$pid\" ] && [ -d \"/proc/\$pid\" ] && grep -q 99-paw-tuning.sh \"/proc/\$pid/cmdline\"
-    '\" | tr -d '\r'
-  "
+  check_assert "tuning-cli-net-status" _assert_tuning_net_status "$net_out"
+  check_assert "tuning-cli-bypass-status" _assert_tuning_bypass_status "$bypass_out"
+  check_assert "tuning-cli-tether-ttl-status" _assert_tuning_ttl_status "$ttl_out"
+  check_assert "tuning-net-watcher-alive" _assert_tuning_watcher
 
   if [[ "${ALLOW_MUTATE:-0}" == "1" ]]; then
-    check_assert "tuning-cli-tether-ttl-roundtrip" bash -c "
-      set -euo pipefail
-      orig=\$(adb ${ADB_SERIAL:+-s "$ADB_SERIAL"} shell \"su -c '/data/adb/service.d/99-paw-tuning.sh --tether-ttl status'\" | tr -d '\r\n ')
-      restore='off'
-      [[ \"\$orig\" == 'tether_ttl65=on' ]] && restore='on'
-      trap 'adb ${ADB_SERIAL:+-s "$ADB_SERIAL"} shell \"su -c \\\"/data/adb/service.d/99-paw-tuning.sh --tether-ttl \${restore}\\\"\" >/dev/null 2>&1 || true' EXIT
-      adb ${ADB_SERIAL:+-s "$ADB_SERIAL"} shell \"su -c '/data/adb/service.d/99-paw-tuning.sh --tether-ttl on'\" | tr -d '\r'
-      adb ${ADB_SERIAL:+-s "$ADB_SERIAL"} shell \"su -c 'iptables -t mangle -C POSTROUTING -o rmnet_data+ -j TTL --ttl-set 65 && echo iptables_ttl65_ok'\" | tr -d '\r'
-      adb ${ADB_SERIAL:+-s "$ADB_SERIAL"} shell \"su -c '/data/adb/service.d/99-paw-tuning.sh --tether-ttl \${restore}'\" | tr -d '\r'
-      after=\$(adb ${ADB_SERIAL:+-s "$ADB_SERIAL"} shell \"su -c '/data/adb/service.d/99-paw-tuning.sh --tether-ttl status'\" | tr -d '\r\n ')
-      echo \"orig=\$orig after=\$after\"
-      [[ \"\$after\" == \"\$orig\" ]]
-    "
+    check_assert "tuning-cli-tether-ttl-roundtrip" _assert_tuning_ttl_roundtrip
   fi
+}
+
+_assert_droidspaces_ns() {
+  local out="$1"
+  adb_su_script <<'DEVEOF' | tee "$out"
+set -e
+ls /proc/self/ns/ipc /proc/self/ns/mnt /proc/self/ns/net /proc/self/ns/pid /proc/self/ns/user /proc/self/ns/uts
+ls -l /dev/fuse
+grep -qw overlay /proc/filesystems && echo overlayfs=ok
+[ -d /proc/sysvipc ] && echo sysvipc=ok
+DEVEOF
+}
+
+_assert_droidspaces_storage() {
+  adb_su_script <<'DEVEOF'
+set -e
+if [ ! -d /mnt/Droidspaces ]; then
+  echo "No /mnt/Droidspaces container root present on device"
+  exit 1
+fi
+cname=$(ls -1 /mnt/Droidspaces | head -n1)
+echo "container=$cname"
+mount | grep -E ' /storage/emulated ' | head -n3
+[ -d /storage/emulated/0/Android ] && echo "host_fuse_storage=ok"
+DEVEOF
 }
 
 run_device_droidspaces_runtime() {
   require_onyx_device || { echo "FAIL: onyx device precondition unmet" | tee -a "$SUMMARY_FILE"; FAIL_COUNT=$((FAIL_COUNT + 1)); return; }
 
   local ds_out="${FEAT_EVIDENCE}/droidspaces_probe.txt"
-  check_assert "droidspaces-kernel-namespaces-and-ipc" bash -c "
-    set -euo pipefail
-    adb ${ADB_SERIAL:+-s "$ADB_SERIAL"} shell \"su -c '
-      set -e
-      ls /proc/self/ns/ipc /proc/self/ns/mnt /proc/self/ns/net /proc/self/ns/pid /proc/self/ns/user /proc/self/ns/uts
-      ls -l /dev/fuse
-      grep -qw overlay /proc/filesystems && echo overlayfs=ok
-      [ -d /proc/sysvipc ] && echo sysvipc=ok
-    '\" | tr -d '\r' | tee '${ds_out}'
-  "
-
-  check_assert "droidspaces-container-fuse-storage" bash -c "
-    set -euo pipefail
-    adb ${ADB_SERIAL:+-s "$ADB_SERIAL"} shell \"su -c '
-      if [ ! -d /mnt/Droidspaces ]; then
-        echo \"No /mnt/Droidspaces container root present on device\"
-        exit 1
-      fi
-      cname=\$(ls -1 /mnt/Droidspaces | head -n1)
-      echo \"container=\$cname\"
-      findmnt -T /storage/emulated/0 2>/dev/null || mount | grep -E \" /storage/emulated \" | head -n3
-      [ -d /storage/emulated/0/Android ] && echo \"host_fuse_storage=ok\"
-    '\" | tr -d '\r'
-  "
+  check_assert "droidspaces-kernel-namespaces-and-ipc" _assert_droidspaces_ns "$ds_out"
+  check_assert "droidspaces-container-fuse-storage" _assert_droidspaces_storage
 }
 
 do_run() {

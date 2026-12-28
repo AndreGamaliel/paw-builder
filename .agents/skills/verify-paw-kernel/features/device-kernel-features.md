@@ -27,5 +27,5 @@ Preconditions:
 ## Gotchas
 
 - `CONFIG_BPF_UNPRIV_DEFAULT_OFF=y` and `CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y` only take effect after flashing a build from commit `9fcff41` or newer; older flashed builds will print `bpf_unpriv=0` and `wq_pe=N` in `commands.log` even while the core feature check passes.
-- Stock Xiaomi `/vendor_dlkm` `bq27z561.ko` can emit benign `fuelgauge_ic cksum` lines in `dmesg` on ColorOS 17 ports; these are not kernel oopses and do not fail `device-dmesg-no-panic-oops-bug`.
+- Stock Xiaomi `/vendor_dlkm` `bq27z561.ko` can emit benign `fuelgauge_ic cksum` lines and `bootmonitor.ko` emits a non-fatal `WARN_ON` (`blkdev_flush_mapping`) when exiting at ~25s after boot; non-fatal warnings are logged to `dmesg_warnings.txt` and do not fail `device-dmesg-no-panic-oops-bug`.
 - Never run this check before `sys.boot_completed=1` + ~10s, because `/data/adb/service.d/99-paw-tuning.sh` applies `watermark_boost_factor=0`, `workingset_protection=1`, and UFS `read_ahead_kb=128` shortly after boot completion.
