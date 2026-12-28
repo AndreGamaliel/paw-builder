@@ -3,6 +3,15 @@ name: Build Paw-Kernel (POCO F7 onyx / Pure CLO GKI 6.6)
 on:
   workflow_dispatch:
     inputs:
+      variant:
+        description: 'Kernel variant to build'
+        required: true
+        default: 'ksunext'
+        type: choice
+        options:
+          - ksunext
+          - vanilla
+          - both
       lto:
         description: 'Clang LTO mode (full recommended; thin is faster on free CI runners)'
         required: true
@@ -42,14 +51,38 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-ksunext:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      variants: ${{ steps.set.outputs.variants }}
+    steps:
+      - id: set
+        run: |
+          if [ "${{ inputs.variant }}" = "both" ]; then
+            echo 'variants=["ksunext","vanilla"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'variants=["${{ inputs.variant }}"]' >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJson(needs.plan.outputs.variants) }}
     steps:
       - name: Free disk space & configure 16 GB swapfile (hardened for Full LTO)
         run: |
           set -euo pipefail
-          sudo rm -rf             /usr/share/dotnet             /usr/local/lib/android             /opt/ghc             /opt/hostedtoolcache/CodeQL             /usr/local/share/boost             /usr/local/.ghcup || true
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost \
+            /usr/local/.ghcup || true
           sudo swapoff -a || true
           MNT_AVAIL=$(df -BG --output=avail /mnt 2>/dev/null | tail -n1 | tr -dc '0-9' || echo 0)
           if [ -d /mnt ] && [ "${MNT_AVAIL:-0}" -ge 18 ]; then
@@ -73,7 +106,10 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq             git curl tar xz-utils zstd lz4 zip unzip make gcc g++ bc bison flex             python3 perl jq ccache dwarves rsync patch openssl device-tree-compiler             clang lld llvm libssl-dev libelf-dev zlib1g-dev pkg-config ca-certificates
+          sudo apt-get install -y -qq \
+            git curl tar xz-utils zstd lz4 zip unzip make gcc g++ bc bison flex \
+            python3 perl jq ccache dwarves rsync patch openssl device-tree-compiler \
+            clang lld llvm libssl-dev libelf-dev zlib1g-dev pkg-config ca-certificates
 
       - name: Verify sources.lock points to AndreGamaliel/Paw-Kernel
         run: |
@@ -88,34 +124,48 @@ jobs:
             exit 1
           }
 
-      - name: Preflight check & fetch sources
+      - name: Preflight check & fetch sources (${{ matrix.variant }})
         run: |
           set -euo pipefail
           ./scripts/check_env.sh "${{ inputs.clang }}" "${{ inputs.lto }}"
-          ./scripts/fetch_sources.sh
+          if [ "${{ matrix.variant }}" = "vanilla" ]; then
+            ./scripts/fetch_sources.sh --only kernel
+            ./scripts/fetch_sources.sh --only bbg
+            ./scripts/fetch_sources.sh --only nomount
+            ./scripts/fetch_sources.sh --only anykernel
+          else
+            ./scripts/fetch_sources.sh
+          fi
 
-      - name: Build Paw-Kernel (ksunext, ${{ inputs.lto }} LTO, ${{ inputs.hz }}Hz)
+      - name: Build Paw-Kernel (${{ matrix.variant }}, ${{ inputs.lto }} LTO, ${{ inputs.hz }}Hz)
         run: |
           set -euo pipefail
           # Leave 1 vCPU headroom + idle I/O priority so GitHub runner heartbeat never starves during Full LTO
           JOBS=3
           [ "${{ inputs.lto }}" = "thin" ] && JOBS="$(nproc)"
-          ionice -c 3 nice -n 15 ./scripts/local_build.sh ksunext             --clang "${{ inputs.clang }}"             --lto "${{ inputs.lto }}"             --hz "${{ inputs.hz }}"             --jobs "${JOBS}"             --name "${{ inputs.kernel_name }}"             2>&1 | tee build-ksunext.log
+          ionice -c 3 nice -n 15 ./scripts/local_build.sh "${{ matrix.variant }}" \
+            --clang "${{ inputs.clang }}" \
+            --lto "${{ inputs.lto }}" \
+            --hz "${{ inputs.hz }}" \
+            --jobs "${JOBS}" \
+            --name "${{ inputs.kernel_name }}" \
+            2>&1 | tee "build-${{ matrix.variant }}.log"
 
       - name: Write build summary
         if: success()
         run: |
           set -euo pipefail
-          ZIP="$(ls -1 out/release/Paw-CLO-ksunext-*.zip | head -n1)"
+          ZIP="$(ls -1 out/release/Paw-CLO-${{ matrix.variant }}-*.zip | head -n1)"
           SHA="$(cat "${ZIP}.sha256")"
           SIZE="$(du -h "$ZIP" | awk '{print $1}')"
-          KMI="$(grep 'GKI KMI check:' build-ksunext.log | tail -n1 || true)"
-          ML="$(grep 'module_layout:' build-ksunext.log | tail -n1 || true)"
-          UTS="$(grep 'UTS_RELEASE' out/ksunext/include/generated/utsrelease.h || true)"
+          KMI="$(grep 'GKI KMI check:' "build-${{ matrix.variant }}.log" | tail -n1 || true)"
+          ML="$(grep 'module_layout:' "build-${{ matrix.variant }}.log" | tail -n1 || true)"
+          UTS="$(grep 'UTS_RELEASE' "out/${{ matrix.variant }}/include/generated/utsrelease.h" || true)"
           {
-            echo "## Paw-Kernel (ksunext) — Build Succeeded"
+            echo "## Paw-Kernel (${{ matrix.variant }}) — Build Succeeded"
             echo ""
             echo "- **Base:** Pure CodeLinaro CLO \`kernel.lnx.6.6.r18-rel\` (6.6.139)"
+            echo "- **Variant:** \`${{ matrix.variant }}\`"
             echo "- **Artifact:** \`$(basename "$ZIP")\` (${SIZE})"
             echo "- **SHA-256:** \`${SHA}\`"
             echo "- **Release:** \`${UTS}\`"
@@ -128,16 +178,16 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Paw-CLO-ksunext-${{ inputs.lto }}lto-${{ inputs.hz }}hz
+          name: Paw-CLO-${{ matrix.variant }}-${{ inputs.lto }}lto-${{ inputs.hz }}hz
           path: |
-            out/release/Paw-CLO-ksunext-*.zip
-            out/release/Paw-CLO-ksunext-*.zip.sha256
+            out/release/Paw-CLO-${{ matrix.variant }}-*.zip
+            out/release/Paw-CLO-${{ matrix.variant }}-*.zip.sha256
           retention-days: 14
 
       - name: Upload build log on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: build-log-ksunext
-          path: build-ksunext.log
+          name: build-log-${{ matrix.variant }}
+          path: build-${{ matrix.variant }}.log
           retention-days: 7

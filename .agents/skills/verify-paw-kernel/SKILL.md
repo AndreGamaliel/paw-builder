@@ -40,7 +40,8 @@ mkdir -p "$SCRATCH_DIR" "$EVIDENCE_DIR"
 - **Cloud CI launch (recommended when local RAM+swap < 14 GiB or free disk < 15 GiB):**
   ```bash
   gh workflow run build.yml -R AndreGamaliel/paw-builder \
-    -f lto=full -f clang=system -f hz=300 -f kernel_name=-Paw-CLO
+    -f variant=ksunext -f lto=full -f clang=system -f hz=300 -f kernel_name=-Paw-CLO
+  # (Use -f variant=vanilla or -f variant=both when building vanilla)
   ```
 - **Device target launch:** Boot the flashed `onyx` device to Android (`sys.boot_completed=1`), unlock once if verifying DroidSpaces FUSE storage, and attach over USB/ADB with root `su` granted to shell.
 
@@ -70,8 +71,8 @@ Run any mapped feature through `verify_paw.sh run`:
 # 1. Host builder preflight (scripts, fragments, KMI guardrails, patches, sources.lock)
 "$HARNESS" run builder-preflight --evidence-dir "$EVIDENCE_DIR" --scratch-dir "$SCRATCH_DIR"
 
-# 2. GitHub Actions build & KMI CRC gate (latest run or specific --run-id)
-"$HARNESS" run ci-build-gate --evidence-dir "$EVIDENCE_DIR" --scratch-dir "$SCRATCH_DIR" [--run-id <id>]
+# 2. GitHub Actions build & KMI CRC gate (latest run or specific --run-id / --variant)
+"$HARNESS" run ci-build-gate --evidence-dir "$EVIDENCE_DIR" --scratch-dir "$SCRATCH_DIR" [--run-id <id>] [--variant ksunext|vanilla]
 
 # 3. Live device kernel features, sysfs tuning, KSU/SuSFS/NoMount, and dmesg health
 "$HARNESS" run device-kernel-features --evidence-dir "$EVIDENCE_DIR" --scratch-dir "$SCRATCH_DIR" [--device <serial>]

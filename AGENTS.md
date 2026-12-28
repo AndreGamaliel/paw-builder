@@ -11,8 +11,8 @@ description: Guardrails for Paw-Kernel (POCO F7 onyx, Pure CLO GKI 6.6) builds, 
 
 ## Build & CI Workflow
 - Do not run Full LTO (`--lto full`) locally on low-RAM laptops (<14 GiB RAM+swap or <15 GiB free disk). Commit, push, and trigger GitHub Actions:
-  `gh workflow run build.yml -R AndreGamaliel/paw-builder -f lto=full -f clang=system -f hz=300 -f kernel_name=-Paw-CLO`
-- When a parallel CI build (`make -j3`) fails, do not rely on the tail of the job log. Download the `build-log-ksunext` artifact and grep for `error:`.
+  `gh workflow run build.yml -R AndreGamaliel/paw-builder -f variant=<ksunext|vanilla|both> -f lto=full -f clang=system -f hz=300 -f kernel_name=-Paw-CLO`
+- When a parallel CI build (`make -j3`) fails, do not rely on the tail of the job log. Download the `build-log-<variant>` artifact and grep for `error:`.
 - Whenever editing `anykernel/anykernel.sh`, syntax-check both the outer script (`bash -n anykernel/anykernel.sh`) and the embedded `99-paw-tuning.sh` heredoc (`sh -n`).
 
 ## Verification

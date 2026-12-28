@@ -9,6 +9,7 @@ Builder preflight validates that `paw-builder`'s lockfile, shell scripts, embedd
 - `preflight-patches` verifies every non-comment entry in `patches/series` resolves to a non-empty patch file.
 - `preflight-kmi-fragments` audits `configs/*.fragment` for duplicate/conflicting keys, forbidden KMI-breaking toggles (`CONFIG_SLUB_DEBUG=n`, `CONFIG_SCHED_DEBUG=n`, `CONFIG_CGROUP_PIDS=y`, `CONFIG_CGROUP_DEVICE=y`, `CONFIG_CFS_BANDWIDTH=y`), and required Paw-Kernel options.
 - `preflight-susfs-guard` confirms `scripts/local_build.sh` carries the `SUSFS_LOGI_RL` no-op stub guard required when `CONFIG_KSU_SUSFS_ENABLE_LOG` is disabled.
+- `preflight-variant-wiring` confirms both `scripts/local_build.sh` and `.github/workflows/build.yml` support `ksunext` and `vanilla` variants cleanly.
 
 ## How to get to it (user POV)
 
@@ -24,9 +25,9 @@ Preconditions:
 - `bash`, `awk`, `grep`, and `python3` are available on `PATH`.
 - `"$HARNESS" doctor --mode host` reports `doctor_failures=0`.
 
-- **Run preflight suite.** Execute `"$HARNESS" run builder-preflight --evidence-dir "$EVIDENCE_DIR" --scratch-dir "$SCRATCH_DIR"`. Exit code `0` and stdout print `PASS:` for all 5 sub-checks (`sources-lock-valid`, `shell-syntax-all-scripts`, `patch-series-files-exist`, `kmi-safety-config-fragments`, `susfs-enable-log-n-stub-guard`).
-- **Inspect proof.** Run `cat "$EVIDENCE_DIR/builder-preflight/summary.txt"` and `cat "$EVIDENCE_DIR/builder-preflight/commands.log"`. `summary.txt` shows `pass=5` and `fail=0`; `commands.log` records the fragment count and patch count audited.
-- **Optional local patch dry-run (when `.build/` is populated).** Run `./scripts/local_build.sh ksunext --patch-only --lto full --hz 300 --name -Paw-CLO`. Exit code `0` confirms zero-fuzz patch application and `olddefconfig` retention of every `REQUIRED_CFGS` entry.
+- **Run preflight suite.** Execute `"$HARNESS" run builder-preflight --evidence-dir "$EVIDENCE_DIR" --scratch-dir "$SCRATCH_DIR"`. Exit code `0` and stdout print `PASS:` for all 6 sub-checks (`sources-lock-valid`, `shell-syntax-all-scripts`, `patch-series-files-exist`, `kmi-safety-config-fragments`, `susfs-enable-log-n-stub-guard`, `variant-support-wiring`).
+- **Inspect proof.** Run `cat "$EVIDENCE_DIR/builder-preflight/summary.txt"` and `cat "$EVIDENCE_DIR/builder-preflight/commands.log"`. `summary.txt` shows `pass=6` and `fail=0`; `commands.log` records the fragment count and patch count audited.
+- **Optional local patch dry-run (when `.build/` is populated).** Run `./scripts/local_build.sh ksunext --patch-only --lto full --hz 300 --name -Paw-CLO` (or `vanilla` for no-root). Exit code `0` confirms zero-fuzz patch application and `olddefconfig` retention of every `REQUIRED_CFGS` entry.
 
 ## Gotchas
 

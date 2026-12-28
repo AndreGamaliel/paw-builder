@@ -9,7 +9,7 @@ usage() {
   cat <<'EOF'
 Usage:
   verify_paw.sh doctor [--mode host|device|both] [--device <serial>]
-  verify_paw.sh run <feature> --evidence-dir <dir> [--scratch-dir <dir>] [--device <serial>] [--run-id <id>] [--allow-mutate]
+  verify_paw.sh run <feature> --evidence-dir <dir> [--scratch-dir <dir>] [--device <serial>] [--run-id <id>] [--variant ksunext|vanilla|any] [--allow-mutate]
   verify_paw.sh cleanup --scratch-dir <dir>
 
 Features:
@@ -269,6 +269,14 @@ print(f"OK: {len(seen)} fragment symbols audited; 0 KMI hazards, 0 conflicts, {l
 PYEOF
 
   check_assert "susfs-enable-log-n-stub-guard" grep -q "SUSFS_LOGI_RL" "${REPO_ROOT}/scripts/local_build.sh"
+
+  check_assert "variant-support-wiring" bash -c "
+    set -euo pipefail
+    grep -q 'ksunext|vanilla' '${REPO_ROOT}/scripts/local_build.sh'
+    grep -q 'vanilla' '${REPO_ROOT}/.github/workflows/build.yml'
+    grep -q 'Paw-CLO-\${{ matrix.variant }}-' '${REPO_ROOT}/.github/workflows/build.yml'
+    echo 'local_build.sh and build.yml wired for ksunext + vanilla'
+  "
 }
 
 run_ci_build_gate() {
@@ -298,11 +306,15 @@ if d["conclusion"] != "success":
     sys.exit(1)
 PYEOF
 
+  local art_pat='^Paw-CLO-(ksunext|vanilla)-'
+  if [[ -n "${TARGET_VARIANT:-}" && "${TARGET_VARIANT}" != "any" ]]; then
+    art_pat="^Paw-CLO-${TARGET_VARIANT}-"
+  fi
   check_assert "ci-artifact-zip-present" bash -c "
     set -euo pipefail
     arts=\$(gh api 'repos/AndreGamaliel/paw-builder/actions/runs/${target_run}/artifacts' --jq '.artifacts[] | \"\(.name) (\(.size_in_bytes) bytes)\"')
     echo \"\$arts\"
-    echo \"\$arts\" | grep -q '^Paw-CLO-ksunext-'
+    echo \"\$arts\" | grep -Eq '${art_pat}'
   "
 }
 
@@ -323,9 +335,21 @@ _assert_device_config() {
   grep -E '^(# )?CONFIG_(LTO_CLANG_FULL|HZ_300|MQ_IOSCHED_DEFAULT_ADIOS|KCOMPRESSD|TCP_CONG_BBR|TCP_CONG_BRUTAL|DEFAULT_FQ|NTSYNC|GKI_BYPASS_CHARGING|BOEFFLA_WL_BLOCKER|NOMOUNT|KSU|KSU_SUSFS|SYSVIPC|OVERLAY_FS|ZRAM_DEF_COMP_ZSTD|BPF_UNPRIV_DEFAULT_OFF|WQ_POWER_EFFICIENT_DEFAULT)=' "${SCRATCH_DIR}/config.txt" > "$cfg_out" || true
   cat "$cfg_out"
   local req
-  for req in CONFIG_LTO_CLANG_FULL CONFIG_HZ_300 CONFIG_MQ_IOSCHED_DEFAULT_ADIOS CONFIG_KCOMPRESSD CONFIG_TCP_CONG_BBR CONFIG_TCP_CONG_BRUTAL CONFIG_DEFAULT_FQ CONFIG_NTSYNC CONFIG_GKI_BYPASS_CHARGING CONFIG_BOEFFLA_WL_BLOCKER CONFIG_NOMOUNT CONFIG_KSU CONFIG_KSU_SUSFS CONFIG_SYSVIPC CONFIG_OVERLAY_FS CONFIG_ZRAM_DEF_COMP_ZSTD; do
+  for req in CONFIG_LTO_CLANG_FULL CONFIG_HZ_300 CONFIG_MQ_IOSCHED_DEFAULT_ADIOS CONFIG_KCOMPRESSD CONFIG_TCP_CONG_BBR CONFIG_TCP_CONG_BRUTAL CONFIG_DEFAULT_FQ CONFIG_NTSYNC CONFIG_GKI_BYPASS_CHARGING CONFIG_BOEFFLA_WL_BLOCKER CONFIG_NOMOUNT CONFIG_SYSVIPC CONFIG_OVERLAY_FS CONFIG_ZRAM_DEF_COMP_ZSTD; do
     grep -qx "${req}=y" "${SCRATCH_DIR}/config.txt" || { echo "MISSING: ${req}=y"; return 1; }
   done
+  if [[ "${TARGET_VARIANT:-ksunext}" == "vanilla" ]]; then
+    for forbidden in CONFIG_KSU CONFIG_KSU_SUSFS; do
+      if grep -qx "${forbidden}=y" "${SCRATCH_DIR}/config.txt"; then
+        echo "UNEXPECTED on vanilla: ${forbidden}=y"
+        return 1
+      fi
+    done
+  else
+    for req in CONFIG_KSU CONFIG_KSU_SUSFS; do
+      grep -qx "${req}=y" "${SCRATCH_DIR}/config.txt" || { echo "MISSING: ${req}=y"; return 1; }
+    done
+  fi
 }
 
 _assert_device_sysfs() {
@@ -474,6 +498,7 @@ do_run() {
   SCRATCH_DIR=""
   ADB_SERIAL=""
   GH_RUN_ID=""
+  TARGET_VARIANT=""
   ALLOW_MUTATE=0
 
   while [[ $# -gt 0 ]]; do
@@ -482,6 +507,7 @@ do_run() {
       --scratch-dir)  shift; SCRATCH_DIR="${1:?missing --scratch-dir}" ;;
       --device)       shift; ADB_SERIAL="${1:?missing --device}" ;;
       --run-id)       shift; GH_RUN_ID="${1:?missing --run-id}" ;;
+      --variant)      shift; TARGET_VARIANT="${1:?missing --variant}" ;;
       --allow-mutate) ALLOW_MUTATE=1 ;;
       -h|--help)      usage; exit 0 ;;
       *) echo "Unknown run option: $1" >&2; exit 2 ;;

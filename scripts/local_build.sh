@@ -12,7 +12,7 @@
 #   - KernelSU-Next + SuSFS (ksunext variant) or no-root (vanilla variant)
 #
 # Usage:
-#   ./scripts/local_build.sh [ksunext] [options]
+#   ./scripts/local_build.sh [ksunext|vanilla] [options]
 #
 # Options:
 #   --clang <system|neutron|aosp|cirrus|weebx|zyc>  Clang toolchain (default: system)
@@ -58,7 +58,7 @@ usage() {
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    ksunext) VARIANT="ksunext" ;;
+    ksunext|vanilla) VARIANT="$1" ;;
     --clang)         shift; CLANG_VARIANT="${1:?missing value for --clang}" ;;
     --name)          shift; KERNEL_NAME="${1:?missing value for --name}" ;;
     --lto)           shift; LTO_MODE="${1:?missing value for --lto}" ;;
@@ -609,6 +609,13 @@ for cfg in "${REQUIRED_CFGS[@]}"; do
 done
 if [[ "${#MISSING_CFGS[@]}" -gt 0 ]]; then
   die "Required Kconfig options dropped after olddefconfig: ${MISSING_CFGS[*]}"
+fi
+if [[ "$VARIANT" == "vanilla" ]]; then
+  for forbidden in CONFIG_KSU CONFIG_KSU_SUSFS; do
+    if grep -qx "${forbidden}=y" "${OUT_DIR}/.config"; then
+      die "Vanilla variant must not enable ${forbidden}=y in ${OUT_DIR}/.config"
+    fi
+  done
 fi
 log "All required Kconfig options verified =y in ${OUT_DIR}/.config"
 
