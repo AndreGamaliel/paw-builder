@@ -1,6 +1,6 @@
 ### AnyKernel3 Ramdisk Mod Script
 ## Paw-Kernel — POCO F7 / Redmi Turbo 4 Pro (onyx, SM8735)
-## Pure CLO 6.6.139 | HOS3 (A16) • HOS4 (A17) • AOSP GKI 6.6
+## Pure CLO 6.6.139 | HOS3 (A16) • HOS4 (A17) • COS17 (A17) • AOSP GKI 6.6
 
 ### AnyKernel setup
 properties() { '
@@ -34,7 +34,7 @@ kernel_version=$(uname -r)
 
 ui_print " "
 ui_print " Paw-Kernel — POCO F7 (onyx) Pure CLO GKI 6.6"
-ui_print " Target  : HOS3 (A16) / HOS4 (A17) / AOSP"
+ui_print " Target  : HOS3 (A16) / HOS4 (A17) / COS17 (A17) / AOSP"
 ui_print " Running : $kernel_version"
 ui_print " "
 
@@ -62,7 +62,7 @@ if [ -d "/data/adb" ]; then
     rm -f /data/adb/service.d/99-luminaire-adios.sh /data/adb/service.d/99-justthetip-adios.sh 2>/dev/null
     cat << 'EOF' > /data/adb/service.d/.99-paw-tuning.sh.tmp
 #!/system/bin/sh
-# Installed by Paw-Kernel AnyKernel3 flasher (POCO F7 onyx — HOS3/HOS4/AOSP).
+# Installed by Paw-Kernel AnyKernel3 flasher (POCO F7 onyx — HOS3/HOS4/COS17/AOSP).
 # 1. Boot tuning: ADIOS, UFS, BBRv3 + fq/CAKE mobile/tether network, VM/le9uo, ZRAM (zstd).
 # 2. Lightweight mobile-data & USB/Wi-Fi tethering qdisc watcher (zero-fork idle).
 # 3. Hardware Bypass Charging control across HyperOS (Xiaomi Surge MCA) & AOSP ROMs.
@@ -240,18 +240,23 @@ start_net_watcher() {
 
     (
         last_ifaces=""
+        tick=0
         while true; do
-            cur_qd=$(cat /proc/sys/net/core/default_qdisc 2>/dev/null | tr -d '\r\n ')
+            cur_qd=""
+            [ -r /proc/sys/net/core/default_qdisc ] && IFS= read -r cur_qd < /proc/sys/net/core/default_qdisc 2>/dev/null
             cur_ifaces=""
             for p in /sys/class/net/rmnet_data* /sys/class/net/ncm* /sys/class/net/rndis* /sys/class/net/ap* /sys/class/net/swlan* /sys/class/net/wlan1; do
                 [ -d "$p" ] || continue
-                st=$(cat "${p}/operstate" 2>/dev/null | tr -d '\r\n ')
+                st=""
+                [ -r "${p}/operstate" ] && IFS= read -r st < "${p}/operstate" 2>/dev/null
                 [ "$st" = "down" ] && continue
                 cur_ifaces="${cur_ifaces}${p##*/},"
             done
-            if [ "$cur_qd" != "fq" ] || [ "$cur_ifaces" != "$last_ifaces" ]; then
+            tick=$((tick + 1))
+            if [ "$cur_qd" != "fq" ] || [ "$cur_ifaces" != "$last_ifaces" ] || [ "$tick" -ge 6 ]; then
                 apply_net_qdiscs
                 last_ifaces="$cur_ifaces"
+                tick=0
             fi
             sleep 10
         done

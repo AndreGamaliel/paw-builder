@@ -1,5 +1,5 @@
 # configs/base.fragment — GKI KMI-safe feature set for Paw-Kernel (POCO F7 onyx)
-# Compatible with HyperOS 3 (A16), HyperOS 4 (A17), and AOSP GKI 6.6 ROMs.
+# Compatible with HyperOS 3 (A16), HyperOS 4 (A17), ColorOS 17 (A17), and AOSP GKI 6.6 ROMs.
 # Merged on top of arch/arm64/configs/gki_defconfig via scripts/kconfig/merge_config.sh.
 
 # ── LTO: Full LTO by default (overrideable via --lto thin|none) ──────────────
@@ -54,9 +54,13 @@ CONFIG_ZRAM_DEF_COMP_ZSTD=y
 # ── ARM64 Hardware Crypto Acceleration (AES-CCM CE for Wi-Fi CCMP / IPsec) ───
 CONFIG_CRYPTO_AES_ARM64_CE_CCM=y
 
-# ── RCU Lazy enabled by default (better idle battery; KMI-safe) ──────────────
+# ── RCU Lazy & Power-Efficient Workqueues (better idle battery; KMI-safe) ───
 CONFIG_RCU_LAZY=y
 # CONFIG_RCU_LAZY_DEFAULT_OFF is not set
+CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
+
+# ── Security Hardening (disable unprivileged eBPF by default; silences Spectre v2 BHB warning)
+CONFIG_BPF_UNPRIV_DEFAULT_OFF=y
 
 # ── ADIOS 3.3.0 blk-mq I/O Scheduler (enabled as default) ────────────────────
 CONFIG_MQ_IOSCHED_ADIOS=y

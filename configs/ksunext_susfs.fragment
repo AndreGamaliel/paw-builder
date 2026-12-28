@@ -2,6 +2,12 @@
 # Merged on top of base.fragment + droidspaces.fragment for the ksunext variant.
 
 CONFIG_KSU=y
+# Disable Samsung-only compatibility hooks (unused on Qualcomm SM8735 onyx)
+# CONFIG_KSU_SAMSUNG_KDP is not set
+# CONFIG_KSU_SAMSUNG_RKP is not set
+# CONFIG_KSU_SAMSUNG_DEFEX is not set
+# CONFIG_KSU_SAMSUNG_NO_PATCH_TEXT is not set
+
 CONFIG_KSU_SUSFS=y
 CONFIG_KSU_SUSFS_SUS_PATH=y
 CONFIG_KSU_SUSFS_SUS_MOUNT=y
@@ -11,5 +17,6 @@ CONFIG_KSU_SUSFS_SPOOF_UNAME=y
 CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
 CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
 CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
-CONFIG_KSU_SUSFS_ENABLE_LOG=y
+# Disable verbose SuSFS kernel logging (less syscall overhead, cleaner dmesg)
+# CONFIG_KSU_SUSFS_ENABLE_LOG is not set
 CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
