@@ -96,12 +96,17 @@ jobs:
           # Prefer compressed RAM swap (zram zstd, pri=100) ahead of disk swapfile (pri=10)
           ZRAM_OK=0
           if sudo modprobe zram num_devices=1 2>/dev/null && [ -b /dev/zram0 ]; then
+            sudo swapoff /dev/zram0 2>/dev/null || true
+            echo 1 | sudo tee /sys/block/zram0/reset >/dev/null 2>&1 || true
             echo zstd | sudo tee /sys/block/zram0/comp_algorithm >/dev/null 2>&1 || true
-            echo 12G | sudo tee /sys/block/zram0/disksize >/dev/null
-            sudo mkswap /dev/zram0 >/dev/null
-            sudo swapon -p 100 /dev/zram0
-            ZRAM_OK=1
-            echo "Enabled 12G zram swap (pri=100)"
+            if echo 12G | sudo tee /sys/block/zram0/disksize >/dev/null 2>&1 \
+              && sudo mkswap /dev/zram0 >/dev/null 2>&1 \
+              && sudo swapon -p 100 /dev/zram0 2>/dev/null; then
+              ZRAM_OK=1
+              echo "Enabled 12G zram swap (pri=100)"
+            else
+              echo "[!] zram0 busy/unavailable; falling back to disk swapfile only"
+            fi
           fi
           MNT_AVAIL=$(df -BG --output=avail /mnt 2>/dev/null | tail -n1 | tr -dc '0-9' || echo 0)
           if [ -d /mnt ] && [ "${MNT_AVAIL:-0}" -ge 18 ]; then
