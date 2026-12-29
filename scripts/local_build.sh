@@ -25,6 +25,7 @@
 #   --no-bbg                                        Skip Baseband Guard
 #   --no-boeffla                                    Skip Boeffla Wakelock Blocker
 #   --no-nomount                                    Skip built-in NoMount
+#   --stock-hos-banner                              Match stock HOS OS4.0.3.0 (6.6.118-android15-8) banner
 #   --clean                                         Clean out/<variant> before building
 #   --patch-only                                    Stop after patching + defconfig (no compile)
 #   --no-reset                                      Do not reset kernel-source git tree before patching
@@ -47,12 +48,13 @@ ENABLE_BBG=1
 ENABLE_BOEFFLA=1
 ENABLE_BYPASS=1
 ENABLE_NOMOUNT=1
+STOCK_HOS_BANNER=0
 CLEAN_OUT=0
 PATCH_ONLY=0
 RESET_TREE=1
 
 usage() {
-  sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'
   exit 0
 }
 
@@ -70,6 +72,7 @@ while [[ $# -gt 0 ]]; do
     --no-boeffla)     ENABLE_BOEFFLA=0 ;;
     --no-bypass)      ENABLE_BYPASS=0 ;;
     --no-nomount)     ENABLE_NOMOUNT=0 ;;
+    --stock-hos-banner) STOCK_HOS_BANNER=1 ;;
     --clean)          CLEAN_OUT=1 ;;
     --patch-only)     PATCH_ONLY=1 ;;
     --no-reset)       RESET_TREE=0 ;;
@@ -139,8 +142,19 @@ ln -sf "$CCACHE_BIN" "${CCACHE_SHIM_DIR}/clang++"
 export PATH="${CCACHE_SHIM_DIR}:${CLANG_PATH}:${PATH}"
 export ARCH=arm64
 export SUBARCH=arm64
-export KBUILD_BUILD_USER="${DEFAULT_BUILD_USER:-gamaliel}"
-export KBUILD_BUILD_HOST="${DEFAULT_BUILD_HOST:-paw-builder}"
+if [[ "$STOCK_HOS_BANNER" == 1 ]]; then
+  STOCK_HOS_SUBLEVEL="118"
+  KERNEL_NAME="-android15-8-g0908354dac1b-ab16143355-4k"
+  export KBUILD_BUILD_USER="kleaf"
+  export KBUILD_BUILD_HOST="build-host"
+  export KBUILD_BUILD_VERSION="1"
+  export KBUILD_BUILD_TIMESTAMP="Thu Aug 20 09:40:32 UTC 2026"
+  export KBUILD_OVERRIDE_COMPILER="Android (11368308, +pgo, +bolt, +lto, +mlgo, based on r510928) clang version 18.0.0 (https://android.googlesource.com/toolchain/llvm-project 477610d4d0d988e69dbc3fae4fe86bff3f07f2b5), LLD 18.0.0"
+  EXPECTED_STOCK_BANNER="Linux version 6.6.${STOCK_HOS_SUBLEVEL}${KERNEL_NAME} (${KBUILD_BUILD_USER}@${KBUILD_BUILD_HOST}) (${KBUILD_OVERRIDE_COMPILER}) #${KBUILD_BUILD_VERSION} SMP PREEMPT ${KBUILD_BUILD_TIMESTAMP}"
+else
+  export KBUILD_BUILD_USER="${DEFAULT_BUILD_USER:-gamaliel}"
+  export KBUILD_BUILD_HOST="${DEFAULT_BUILD_HOST:-paw-builder}"
+fi
 log "Using Clang: ${KBUILD_COMPILER_STRING} (ccache shim active)"
 
 # ── 3. Reset Kernel Tree to Pristine Pinned Base ─────────────────────────────
@@ -478,6 +492,32 @@ PYEOF
   log "KernelSU-Next + SuSFS integrated cleanly"
 fi
 
+# ── 9b. Optional Stock HOS Banner Match (OS4.0.3.0.XOLMIXM) ──────────────────
+if [[ "$STOCK_HOS_BANNER" == 1 ]]; then
+  hdr "Applying Stock HOS OS4.0.3.0 Banner Match"
+  python3 - "${KERNEL_DIR}/Makefile" "${KERNEL_DIR}/scripts/mkcompile_h" "$STOCK_HOS_SUBLEVEL" << 'PYEOF'
+import pathlib, re, sys
+
+mk_path = pathlib.Path(sys.argv[1])
+mkc_path = pathlib.Path(sys.argv[2])
+sublevel = sys.argv[3]
+
+mk_txt = mk_path.read_text()
+new_mk, n = re.subn(r'^SUBLEVEL\s*=\s*\d+', f'SUBLEVEL = {sublevel}', mk_txt, count=1, flags=re.M)
+assert n == 1, f"Failed to patch SUBLEVEL in {mk_path}"
+mk_path.write_text(new_mk)
+
+mkc_txt = mkc_path.read_text()
+target = '#define LINUX_COMPILER\t\t"${CC_VERSION}, ${LD_VERSION}"'
+replacement = '#define LINUX_COMPILER\t\t"${KBUILD_OVERRIDE_COMPILER:-${CC_VERSION}, ${LD_VERSION}}"'
+if replacement not in mkc_txt:
+    assert target in mkc_txt, f"Expected LINUX_COMPILER line not found in {mkc_path}"
+    mkc_path.write_text(mkc_txt.replace(target, replacement, 1))
+print(f"[+] Patched Makefile (SUBLEVEL={sublevel}) and scripts/mkcompile_h (KBUILD_OVERRIDE_COMPILER)")
+PYEOF
+  log "Target banner: ${EXPECTED_STOCK_BANNER}"
+fi
+
 # ── 10. Compose GKI KMI-Safe .config ─────────────────────────────────────────
 hdr "Configuring Kernel (gki_defconfig + fragments)"
 if [[ "$CLEAN_OUT" == 1 ]]; then
@@ -628,6 +668,24 @@ fi
 hdr "Compiling Kernel (${JOBS} jobs, LTO=${LTO_MODE})"
 "${MAKE_BASE[@]}" "-j${JOBS}" Image Image.gz Image.lz4
 
+if [[ "$STOCK_HOS_BANNER" == 1 ]]; then
+  hdr "Verifying Stock HOS Banner in Compiled Image"
+  python3 - "${OUT_DIR}/arch/arm64/boot/Image" "$EXPECTED_STOCK_BANNER" << 'PYEOF'
+import pathlib, re, sys
+
+img = pathlib.Path(sys.argv[1]).read_bytes()
+expected = sys.argv[2]
+banners = [m.decode("utf-8", errors="replace") for m in re.findall(rb"Linux version [^\x00\n]+", img)]
+print("[+] Banners found in Image:")
+for b in sorted(set(banners)):
+    print("   ", b)
+if expected not in banners:
+    print(f"[-] Stock HOS banner mismatch!\n    expected: {expected}", file=sys.stderr)
+    sys.exit(1)
+print("[+] Exact byte-for-byte stock HOS banner verified!")
+PYEOF
+fi
+
 # ── 12. Verify Feature Symbols in System.map ─────────────────────────────────
 hdr "Verifying Feature Symbols in System.map"
 SMAP="${OUT_DIR}/System.map"
@@ -711,7 +769,11 @@ cp -f "$IMAGE_PATH" "${AK3_WORK}/Image"
 
 KVER="$(awk -F' = ' '/^VERSION/{v=$2} /^PATCHLEVEL/{p=$2} /^SUBLEVEL/{s=$2} END{print v"."p"."s}' "${KERNEL_DIR}/Makefile")"
 STAMP="$(date +%Y%m%d-%H%M)"
-ZIP_NAME="Paw-CLO-${VARIANT}-${KVER}-${STAMP}.zip"
+if [[ "$STOCK_HOS_BANNER" == 1 ]]; then
+  ZIP_NAME="Paw-CLO-${VARIANT}-hos4banner-${KVER}-${STAMP}.zip"
+else
+  ZIP_NAME="Paw-CLO-${VARIANT}-${KVER}-${STAMP}.zip"
+fi
 
 mkdir -p "$RELEASE_DIR"
 (cd "$AK3_WORK" && zip -r9 "${RELEASE_DIR}/${ZIP_NAME}" . -x 'README.md' -x '*placeholder' >/dev/null)

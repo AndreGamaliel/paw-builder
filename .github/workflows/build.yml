@@ -45,6 +45,11 @@ on:
         required: true
         default: '-Paw-CLO'
         type: string
+      stock_hos_banner:
+        description: 'Match stock HOS OS4.0.3.0 (6.6.118-android15-8) kernel banner byte-for-byte'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: paw-build-${{ github.ref }}
@@ -170,6 +175,9 @@ jobs:
             --jobs "${JOBS}"
             --name "${{ inputs.kernel_name }}"
           )
+          if [ "${{ inputs.stock_hos_banner }}" = "true" ]; then
+            BUILD_CMD+=(--stock-hos-banner)
+          fi
           if [ "${{ inputs.lto }}" = "full" ] && [ -d /run/systemd/system ] && sudo systemd-run --wait --collect true 2>/dev/null; then
             echo "[+] Running Full LTO inside cgroup scope (MemoryHigh=12500M, MemoryMax=13500M) to keep Runner.Worker resident in RAM"
             sudo systemd-run --wait --pipe --collect \
@@ -192,6 +200,7 @@ jobs:
           KMI="$(grep 'GKI KMI check:' "build-${{ matrix.variant }}.log" | tail -n1 || true)"
           ML="$(grep 'module_layout:' "build-${{ matrix.variant }}.log" | tail -n1 || true)"
           UTS="$(grep 'UTS_RELEASE' "out/${{ matrix.variant }}/include/generated/utsrelease.h" || true)"
+          BANNER="$(strings "out/${{ matrix.variant }}/arch/arm64/boot/Image" | grep '^Linux version ' | grep -v '# SMP PREEMPT $' | head -n1 || true)"
           {
             echo "## Paw-Kernel (${{ matrix.variant }}) — Build Succeeded"
             echo ""
@@ -200,6 +209,8 @@ jobs:
             echo "- **Artifact:** \`$(basename "$ZIP")\` (${SIZE})"
             echo "- **SHA-256:** \`${SHA}\`"
             echo "- **Release:** \`${UTS}\`"
+            echo "- **Banner:** \`${BANNER}\`"
+            echo "- **Stock HOS Banner:** \`${{ inputs.stock_hos_banner }}\`"
             echo "- **LTO / Hz / Clang:** \`${{ inputs.lto }}\` / \`${{ inputs.hz }}Hz\` / \`${{ inputs.clang }}\`"
             echo "- **KMI Gate:** \`${KMI}\`"
             echo "- **module_layout:** \`${ML}\`"
@@ -209,7 +220,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Paw-CLO-${{ matrix.variant }}-${{ inputs.lto }}lto-${{ inputs.hz }}hz
+          name: Paw-CLO-${{ matrix.variant }}-${{ inputs.lto }}lto-${{ inputs.hz }}hz${{ inputs.stock_hos_banner && '-hos4banner' || '' }}
           path: |
             out/release/Paw-CLO-${{ matrix.variant }}-*.zip
             out/release/Paw-CLO-${{ matrix.variant }}-*.zip.sha256
