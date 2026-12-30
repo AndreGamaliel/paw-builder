@@ -484,12 +484,13 @@ PYEOF
   log "KernelSU-Next + SuSFS integrated cleanly"
 fi
 
-# ── 9b. Optional Stock HOS 4 Banner Spoof (DumpC2J method, opt-in only) ──────
+# ── 9b. Optional Stock HOS 4 Banner Spoof (exact DumpC2J 3-file UID-gated method, opt-in only) ──
 if [[ "$STOCK_HOS_BANNER" == 1 ]]; then
-  hdr "Applying Stock HOS 4 uname & /proc/version Spoof (DumpC2J method)"
+  hdr "Applying Stock HOS 4 App-UID Spoof (DumpC2J 3-file method: uid%100000 >= 10000)"
   python3 - \
     "${KERNEL_DIR}/fs/proc/version.c" \
     "${KERNEL_DIR}/kernel/sys.c" \
+    "${KERNEL_DIR}/kernel/utsname_sysctl.c" \
     "$STOCK_HOS_RELEASE" \
     "$STOCK_HOS_PROC_INFO" \
     "$STOCK_HOS_VERSION" << 'PYEOF'
@@ -497,10 +498,18 @@ import pathlib, sys
 
 ver_path = pathlib.Path(sys.argv[1])
 sys_path = pathlib.Path(sys.argv[2])
-hos_rel, hos_info, hos_ver = sys.argv[3], sys.argv[4], sys.argv[5]
+uts_path = pathlib.Path(sys.argv[3])
+hos_rel, hos_info, hos_ver = sys.argv[4], sys.argv[5], sys.argv[6]
 
-# 1. Patch fs/proc/version.c (version_proc_show) — matches DumpC2J format "%s version %s %s %s\n"
+# 1. Patch fs/proc/version.c (version_proc_show) — spoof only for app UIDs (uid % 100000 >= 10000)
 ver_txt = ver_path.read_text()
+ver_inc = "#include <linux/utsname.h>"
+assert ver_inc in ver_txt, f"Expected include not found in {ver_path}"
+ver_txt = ver_txt.replace(
+    ver_inc,
+    ver_inc + "\n#include <linux/cred.h>\n#include <linux/uidgid.h>",
+    1,
+)
 old_ver = """static int version_proc_show(struct seq_file *m, void *v)
 {
 \tseq_printf(m, linux_proc_banner,
@@ -511,17 +520,24 @@ old_ver = """static int version_proc_show(struct seq_file *m, void *v)
 }"""
 new_ver = f"""static int version_proc_show(struct seq_file *m, void *v)
 {{
-\tseq_printf(m, "%s version %s %s %s\\n",
+\tif (from_kuid_munged(current_user_ns(), current_uid()) % 100000 >= 10000) {{
+\t\tseq_printf(m, "%s version %s %s %s\\n",
+\t\t\tutsname()->sysname,
+\t\t\t"{hos_rel}",
+\t\t\t"{hos_info}",
+\t\t\t"{hos_ver}");
+\t\treturn 0;
+\t}}
+\tseq_printf(m, linux_proc_banner,
 \t\tutsname()->sysname,
-\t\t"{hos_rel}",
-\t\t"{hos_info}",
-\t\t"{hos_ver}");
+\t\tutsname()->release,
+\t\tutsname()->version);
 \treturn 0;
 }}"""
 assert old_ver in ver_txt, f"Expected version_proc_show() not found in {ver_path}"
 ver_path.write_text(ver_txt.replace(old_ver, new_ver, 1))
 
-# 2. Patch kernel/sys.c (SYSCALL_DEFINE1(newuname, ...)) — right after memcpy, before SuSFS hook
+# 2. Patch kernel/sys.c (SYSCALL_DEFINE1(newuname, ...)) — spoof only for app UIDs (uid % 100000 >= 10000)
 sys_txt = sys_path.read_text()
 old_sys = """SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)
 {
@@ -535,14 +551,42 @@ new_sys = f"""SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)
 
 \tdown_read(&uts_sem);
 \tmemcpy(&tmp, utsname(), sizeof(tmp));
-\tstrscpy(tmp.release, "{hos_rel}", sizeof(tmp.release));
-\tstrscpy(tmp.version, "{hos_ver}", sizeof(tmp.version));"""
+\tif (from_kuid_munged(current_user_ns(), current_uid()) % 100000 >= 10000) {{
+\t\tstrscpy(tmp.release, "{hos_rel}", sizeof(tmp.release));
+\t\tstrscpy(tmp.version, "{hos_ver}", sizeof(tmp.version));
+\t}}"""
 assert old_sys in sys_txt, f"Expected newuname() not found in {sys_path}"
 sys_path.write_text(sys_txt.replace(old_sys, new_sys, 1))
 
-print("[+] Patched fs/proc/version.c and kernel/sys.c (real UTS_RELEASE stays untouched)")
+# 3. Patch kernel/utsname_sysctl.c (proc_do_uts_string) — spoof /proc/sys/kernel/{osrelease,version} for app UIDs
+uts_txt = uts_path.read_text()
+uts_inc = "#include <linux/rwsem.h>"
+assert uts_inc in uts_txt, f"Expected include not found in {uts_path}"
+uts_txt = uts_txt.replace(
+    uts_inc,
+    uts_inc + "\n#include <linux/cred.h>\n#include <linux/uidgid.h>",
+    1,
+)
+old_uts = """\tdown_read(&uts_sem);
+\tmemcpy(tmp_data, get_uts(table), sizeof(tmp_data));
+\tup_read(&uts_sem);
+\tr = proc_dostring(&uts_table, write, buffer, lenp, ppos);"""
+new_uts = f"""\tdown_read(&uts_sem);
+\tmemcpy(tmp_data, get_uts(table), sizeof(tmp_data));
+\tup_read(&uts_sem);
+\tif (!write && from_kuid_munged(current_user_ns(), current_uid()) % 100000 >= 10000) {{
+\t\tif (table->data == init_uts_ns.name.release)
+\t\t\tstrscpy(tmp_data, "{hos_rel}", sizeof(tmp_data));
+\t\telse if (table->data == init_uts_ns.name.version)
+\t\t\tstrscpy(tmp_data, "{hos_ver}", sizeof(tmp_data));
+\t}}
+\tr = proc_dostring(&uts_table, write, buffer, lenp, ppos);"""
+assert old_uts in uts_txt, f"Expected proc_do_uts_string() block not found in {uts_path}"
+uts_path.write_text(uts_txt.replace(old_uts, new_uts, 1))
+
+print("[+] Patched fs/proc/version.c, kernel/sys.c, and kernel/utsname_sysctl.c (UID%100000>=10000 only; init/recovery/system unspoofed)")
 PYEOF
-  log "Spoofed uname/proc: Linux version ${STOCK_HOS_RELEASE} ${STOCK_HOS_PROC_INFO} ${STOCK_HOS_VERSION}"
+  log "App-UID spoof target: Linux version ${STOCK_HOS_RELEASE} ${STOCK_HOS_PROC_INFO} ${STOCK_HOS_VERSION}"
 fi
 
 # ── 10. Compose GKI KMI-Safe .config ─────────────────────────────────────────
