@@ -46,7 +46,7 @@ on:
         default: '-Paw-CLO'
         type: string
       stock_hos_banner:
-        description: 'Match stock HOS OS4.0.3.0 (6.6.118-android15-8) kernel banner byte-for-byte'
+        description: 'Spoof uname & /proc/version to stock HOS 4 (DumpC2J method, keeps 6.6.139-Paw-CLO internally)'
         required: false
         default: false
         type: boolean

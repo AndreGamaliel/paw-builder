@@ -25,7 +25,7 @@
 #   --no-bbg                                        Skip Baseband Guard
 #   --no-boeffla                                    Skip Boeffla Wakelock Blocker
 #   --no-nomount                                    Skip built-in NoMount
-#   --stock-hos-banner                              Match stock HOS OS4.0.3.0 (6.6.118-android15-8) banner
+#   --stock-hos-banner                              Spoof uname & /proc/version to stock HOS 4 (DumpC2J method, off by default)
 #   --clean                                         Clean out/<variant> before building
 #   --patch-only                                    Stop after patching + defconfig (no compile)
 #   --no-reset                                      Do not reset kernel-source git tree before patching
@@ -142,19 +142,11 @@ ln -sf "$CCACHE_BIN" "${CCACHE_SHIM_DIR}/clang++"
 export PATH="${CCACHE_SHIM_DIR}:${CLANG_PATH}:${PATH}"
 export ARCH=arm64
 export SUBARCH=arm64
-if [[ "$STOCK_HOS_BANNER" == 1 ]]; then
-  STOCK_HOS_SUBLEVEL="118"
-  KERNEL_NAME="-android15-8-g0908354dac1b-ab16143355-4k"
-  export KBUILD_BUILD_USER="kleaf"
-  export KBUILD_BUILD_HOST="build-host"
-  export KBUILD_BUILD_VERSION="1"
-  export KBUILD_BUILD_TIMESTAMP="Thu Aug 20 09:40:32 UTC 2026"
-  export KBUILD_OVERRIDE_COMPILER="Android (11368308, +pgo, +bolt, +lto, +mlgo, based on r510928) clang version 18.0.0 (https://android.googlesource.com/toolchain/llvm-project 477610d4d0d988e69dbc3fae4fe86bff3f07f2b5), LLD 18.0.0"
-  EXPECTED_STOCK_BANNER="Linux version 6.6.${STOCK_HOS_SUBLEVEL}${KERNEL_NAME} (${KBUILD_BUILD_USER}@${KBUILD_BUILD_HOST}) (${KBUILD_OVERRIDE_COMPILER}) #${KBUILD_BUILD_VERSION} SMP PREEMPT ${KBUILD_BUILD_TIMESTAMP}"
-else
-  export KBUILD_BUILD_USER="${DEFAULT_BUILD_USER:-gamaliel}"
-  export KBUILD_BUILD_HOST="${DEFAULT_BUILD_HOST:-paw-builder}"
-fi
+export KBUILD_BUILD_USER="${DEFAULT_BUILD_USER:-gamaliel}"
+export KBUILD_BUILD_HOST="${DEFAULT_BUILD_HOST:-paw-builder}"
+STOCK_HOS_RELEASE="6.6.118-android15-8-g0908354dac1b-ab16143355-4k"
+STOCK_HOS_VERSION="#1 SMP PREEMPT Thu Aug 20 09:40:32 UTC 2026"
+STOCK_HOS_PROC_INFO="(kleaf@build-host) (Android (11368308, +pgo, +bolt, +lto, +mlgo, based on r510928) clang version 18.0.0 (https://android.googlesource.com/toolchain/llvm-project 477610d4d0d988e69dbc3fae4fe86bff3f07f2b5), LLD 18.0.0)"
 log "Using Clang: ${KBUILD_COMPILER_STRING} (ccache shim active)"
 
 # ── 3. Reset Kernel Tree to Pristine Pinned Base ─────────────────────────────
@@ -492,30 +484,65 @@ PYEOF
   log "KernelSU-Next + SuSFS integrated cleanly"
 fi
 
-# ── 9b. Optional Stock HOS Banner Match (OS4.0.3.0.XOLMIXM) ──────────────────
+# ── 9b. Optional Stock HOS 4 Banner Spoof (DumpC2J method, opt-in only) ──────
 if [[ "$STOCK_HOS_BANNER" == 1 ]]; then
-  hdr "Applying Stock HOS OS4.0.3.0 Banner Match"
-  python3 - "${KERNEL_DIR}/Makefile" "${KERNEL_DIR}/scripts/mkcompile_h" "$STOCK_HOS_SUBLEVEL" << 'PYEOF'
-import pathlib, re, sys
+  hdr "Applying Stock HOS 4 uname & /proc/version Spoof (DumpC2J method)"
+  python3 - \
+    "${KERNEL_DIR}/fs/proc/version.c" \
+    "${KERNEL_DIR}/kernel/sys.c" \
+    "$STOCK_HOS_RELEASE" \
+    "$STOCK_HOS_PROC_INFO" \
+    "$STOCK_HOS_VERSION" << 'PYEOF'
+import pathlib, sys
 
-mk_path = pathlib.Path(sys.argv[1])
-mkc_path = pathlib.Path(sys.argv[2])
-sublevel = sys.argv[3]
+ver_path = pathlib.Path(sys.argv[1])
+sys_path = pathlib.Path(sys.argv[2])
+hos_rel, hos_info, hos_ver = sys.argv[3], sys.argv[4], sys.argv[5]
 
-mk_txt = mk_path.read_text()
-new_mk, n = re.subn(r'^SUBLEVEL\s*=\s*\d+', f'SUBLEVEL = {sublevel}', mk_txt, count=1, flags=re.M)
-assert n == 1, f"Failed to patch SUBLEVEL in {mk_path}"
-mk_path.write_text(new_mk)
+# 1. Patch fs/proc/version.c (version_proc_show) — matches DumpC2J format "%s version %s %s %s\n"
+ver_txt = ver_path.read_text()
+old_ver = """static int version_proc_show(struct seq_file *m, void *v)
+{
+\tseq_printf(m, linux_proc_banner,
+\t\tutsname()->sysname,
+\t\tutsname()->release,
+\t\tutsname()->version);
+\treturn 0;
+}"""
+new_ver = f"""static int version_proc_show(struct seq_file *m, void *v)
+{{
+\tseq_printf(m, "%s version %s %s %s\\n",
+\t\tutsname()->sysname,
+\t\t"{hos_rel}",
+\t\t"{hos_info}",
+\t\t"{hos_ver}");
+\treturn 0;
+}}"""
+assert old_ver in ver_txt, f"Expected version_proc_show() not found in {ver_path}"
+ver_path.write_text(ver_txt.replace(old_ver, new_ver, 1))
 
-mkc_txt = mkc_path.read_text()
-target = '#define LINUX_COMPILER\t\t"${CC_VERSION}, ${LD_VERSION}"'
-replacement = '#define LINUX_COMPILER\t\t"${KBUILD_OVERRIDE_COMPILER:-${CC_VERSION}, ${LD_VERSION}}"'
-if replacement not in mkc_txt:
-    assert target in mkc_txt, f"Expected LINUX_COMPILER line not found in {mkc_path}"
-    mkc_path.write_text(mkc_txt.replace(target, replacement, 1))
-print(f"[+] Patched Makefile (SUBLEVEL={sublevel}) and scripts/mkcompile_h (KBUILD_OVERRIDE_COMPILER)")
+# 2. Patch kernel/sys.c (SYSCALL_DEFINE1(newuname, ...)) — right after memcpy, before SuSFS hook
+sys_txt = sys_path.read_text()
+old_sys = """SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)
+{
+\tstruct new_utsname tmp;
+
+\tdown_read(&uts_sem);
+\tmemcpy(&tmp, utsname(), sizeof(tmp));"""
+new_sys = f"""SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)
+{{
+\tstruct new_utsname tmp;
+
+\tdown_read(&uts_sem);
+\tmemcpy(&tmp, utsname(), sizeof(tmp));
+\tstrscpy(tmp.release, "{hos_rel}", sizeof(tmp.release));
+\tstrscpy(tmp.version, "{hos_ver}", sizeof(tmp.version));"""
+assert old_sys in sys_txt, f"Expected newuname() not found in {sys_path}"
+sys_path.write_text(sys_txt.replace(old_sys, new_sys, 1))
+
+print("[+] Patched fs/proc/version.c and kernel/sys.c (real UTS_RELEASE stays untouched)")
 PYEOF
-  log "Target banner: ${EXPECTED_STOCK_BANNER}"
+  log "Spoofed uname/proc: Linux version ${STOCK_HOS_RELEASE} ${STOCK_HOS_PROC_INFO} ${STOCK_HOS_VERSION}"
 fi
 
 # ── 10. Compose GKI KMI-Safe .config ─────────────────────────────────────────
@@ -669,20 +696,30 @@ hdr "Compiling Kernel (${JOBS} jobs, LTO=${LTO_MODE})"
 "${MAKE_BASE[@]}" "-j${JOBS}" Image Image.gz Image.lz4
 
 if [[ "$STOCK_HOS_BANNER" == 1 ]]; then
-  hdr "Verifying Stock HOS Banner in Compiled Image"
-  python3 - "${OUT_DIR}/arch/arm64/boot/Image" "$EXPECTED_STOCK_BANNER" << 'PYEOF'
+  hdr "Verifying Stock HOS 4 Spoof Strings in Compiled Image"
+  python3 - \
+    "${OUT_DIR}/arch/arm64/boot/Image" \
+    "$STOCK_HOS_RELEASE" \
+    "$STOCK_HOS_PROC_INFO" \
+    "$STOCK_HOS_VERSION" \
+    "$KERNEL_NAME" << 'PYEOF'
 import pathlib, re, sys
 
 img = pathlib.Path(sys.argv[1]).read_bytes()
-expected = sys.argv[2]
+hos_rel, hos_info, hos_ver, kname = sys.argv[2:6]
+
 banners = [m.decode("utf-8", errors="replace") for m in re.findall(rb"Linux version [^\x00\n]+", img)]
-print("[+] Banners found in Image:")
+print("[+] Real internal kernel banners in Image:")
 for b in sorted(set(banners)):
     print("   ", b)
-if expected not in banners:
-    print(f"[-] Stock HOS banner mismatch!\n    expected: {expected}", file=sys.stderr)
-    sys.exit(1)
-print("[+] Exact byte-for-byte stock HOS banner verified!")
+assert any(kname in b for b in banners), f"Expected real kernel name {kname!r} in internal banner!"
+
+for label, needle in [("uname/proc release", hos_rel), ("proc compiler/host", hos_info), ("uname/proc version", hos_ver)]:
+    cnt = img.count(needle.encode("utf-8"))
+    print(f"[+] Verified {label} embedded ({cnt} hit(s)): {needle}")
+    assert cnt >= 1, f"Missing spoof string ({label}): {needle}"
+
+print("[+] DumpC2J-style stock HOS 4 uname + /proc/version spoof verified!")
 PYEOF
 fi
 
